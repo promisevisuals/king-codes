@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, signIn, signOut, signUp, verifySignupOtp, type KCBillingConfig, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, signIn, signOut, signUp, verifySignupOtp, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -156,6 +156,12 @@ function Home() {
   const [attendanceRows, setAttendanceRows] = useState<{attendance_day:string;employee_id:string;method:string}[]>([]);
   const [adminPayments, setAdminPayments] = useState<KCPaymentRequest[]>([]);
   const [adminMessage, setAdminMessage] = useState("");
+  const [dynamicLinks, setDynamicLinks] = useState<KCDynamicLink[]>([]);
+  const [dynamicLabel, setDynamicLabel] = useState("My dynamic QR");
+  const [dynamicDestination, setDynamicDestination] = useState("");
+  const [dynamicMaxScans, setDynamicMaxScans] = useState("");
+  const [dynamicExpiry, setDynamicExpiry] = useState("");
+  const [dynamicBusy, setDynamicBusy] = useState(false);
 
   useEffect(() => {
     const draft = readDraft();
@@ -228,6 +234,7 @@ function Home() {
     if (session?.user.app_metadata?.role === "admin") void adminListPayments().then(setAdminPayments).catch(e => setAdminMessage(e instanceof Error ? e.message : "Admin access unavailable."));
     if (!session) { setSavedCodes([]); setOrganisations([]); setEmployees([]); setSelectedOrg(""); return; }
     void listCodes().then(setSavedCodes).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load saved codes."));
+    void listDynamicLinks().then(setDynamicLinks).catch(() => setDynamicLinks([]));
     void listOrganisations().then((items) => { setOrganisations(items); if (items[0]) setSelectedOrg(items[0].id); }).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load businesses."));
   }, [session]);
   useEffect(() => {
@@ -268,6 +275,23 @@ function Home() {
       void logAnalytics("created", saved.id);
     } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not save this code."); }
     finally { setSaving(false); }
+  }
+
+  async function handleCreateDynamicLink() {
+    if (!session) { setAccountMessage("Sign in to create a dynamic QR."); return; }
+    setDynamicBusy(true); setAccountMessage("");
+    try {
+      const created = await createDynamicLink(dynamicLabel.trim() || "My dynamic QR", dynamicDestination.trim(), dynamicMaxScans ? Number(dynamicMaxScans) : null, dynamicExpiry ? new Date(dynamicExpiry).toISOString() : null);
+      setDynamicLinks(items => [created, ...items]);
+      setMessage(created.short_url || `https://king-codes.vercel.app/r/${created.slug}`);
+      setMode("qr");
+      setSaveLabel(created.label);
+      setDynamicDestination("");
+      setDynamicMaxScans("");
+      setDynamicExpiry("");
+      setAccountMessage("Dynamic QR created. The QR now points to your trackable link.");
+    } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not create dynamic QR."); }
+    finally { setDynamicBusy(false); }
   }
 
   async function handleCreateOrg() {
@@ -533,6 +557,17 @@ function Home() {
       </section>
 
 
+      {session && (activePlan === "pro" || activePlan === "business" || session.user.app_metadata?.role === "admin") ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-center justify-between gap-2"><h2 className="font-display text-xl text-ink">Dynamic QR · Scan tracking</h2><span className="rounded-full bg-paper px-2 py-1 text-xs font-bold text-accent">PRO</span></div>
+        <p className="mt-1 text-sm text-mute">Change the destination later without reprinting the QR. Track scans and set expiry or scan limits.</p>
+        <label className="mt-3 block text-xs font-semibold text-mute">QR name</label><input value={dynamicLabel} onChange={e=>setDynamicLabel(e.target.value)} maxLength={80} className="mt-1 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/>
+        <label className="mt-3 block text-xs font-semibold text-mute">Destination URL</label><input value={dynamicDestination} onChange={e=>setDynamicDestination(e.target.value)} type="url" placeholder="https://example.com/page" className="mt-1 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/>
+        <div className="mt-3 grid grid-cols-2 gap-2"><div><label className="block text-xs font-semibold text-mute">Maximum scans (optional)</label><input value={dynamicMaxScans} onChange={e=>setDynamicMaxScans(e.target.value.replace(/\\D/g,"").slice(0,7))} inputMode="numeric" placeholder="Unlimited" className="mt-1 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/></div><div><label className="block text-xs font-semibold text-mute">Expires (optional)</label><input type="datetime-local" value={dynamicExpiry} onChange={e=>setDynamicExpiry(e.target.value)} className="mt-1 min-h-11 w-full min-w-0 rounded-lg bg-paper px-2 text-xs text-ink"/></div></div>
+        <button type="button" disabled={dynamicBusy||!/^https?:\\/\\//i.test(dynamicDestination.trim())} onClick={()=>void handleCreateDynamicLink()} className="mt-3 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent disabled:opacity-40">{dynamicBusy?"Creating…":"Create dynamic QR"}</button>
+        <div className="mt-4 border-t border-line pt-3"><div className="flex items-center justify-between"><h3 className="font-semibold text-ink">Your dynamic links</h3><button type="button" onClick={()=>void listDynamicLinks().then(setDynamicLinks)} className="text-xs font-semibold text-accent">Refresh</button></div>
+        {dynamicLinks.slice(0,8).map(link=><div key={link.id} className="mt-2 rounded-lg bg-paper p-3"><div className="flex items-center justify-between gap-2"><p className="truncate text-sm font-semibold text-ink">{link.label}</p><span className="shrink-0 text-xs font-bold text-accent">{link.scan_count} scans</span></div><p className="mt-1 break-all text-xs text-mute">king-codes.vercel.app/r/{link.slug}</p><button type="button" onClick={()=>{setMessage(`https://king-codes.vercel.app/r/${link.slug}`);setMode("qr");}} className="mt-2 rounded-lg bg-card px-3 py-2 text-xs font-semibold text-ink">Load QR for download</button></div>)}
+        {!dynamicLinks.length?<p className="mt-2 text-xs text-mute">No dynamic links yet.</p>:null}</div>
+      </section> : session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Dynamic QR · Pro</h2><p className="mt-1 text-sm text-mute">Track scans, update destinations and set expiry or scan limits with Pro.</p><button type="button" onClick={()=>setUpgradeFeature("Dynamic QR and scan tracking")} className="mt-3 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent">View Pro plan</button></section> : null}
       {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><div className="flex items-center justify-between"><h2 className="font-semibold text-ink">Analytics · 30 days</h2><button type="button" onClick={()=>void getAnalytics(30).then(setAnalytics).catch(e=>setAccountMessage(e instanceof Error?e.message:"Analytics unavailable."))} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Refresh</button></div><div className="mt-3 grid grid-cols-3 gap-2">{["created","download","share"].map(k=><div key={k} className="rounded-lg bg-paper p-3"><p className="text-lg font-bold text-ink">{analytics.filter(x=>x.event_type===k).length}</p><p className="text-xs capitalize text-mute">{k}</p></div>)}</div></section>:null}
       {session?.user.app_metadata?.role==="admin" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Administrator · Payment review</h2><p className="mt-1 text-xs text-mute">{adminMessage}</p>{adminPayments.map(p=><div key={p.id} className="mt-3 rounded-xl bg-paper p-3"><p className="font-semibold text-ink">{p.plan.toUpperCase()} · ₦{Number(p.amount).toLocaleString("en-NG")}</p><p className="text-xs text-mute">{p.billing_period} · {p.payment_reference}</p><div className="mt-2 flex gap-2"><button type="button" onClick={()=>void adminReviewPayment(p.id,"approved").then(()=>setAdminPayments(rows=>rows.filter(x=>x.id!==p.id))).catch(e=>setAdminMessage(e instanceof Error?e.message:"Approval failed."))} className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-on-accent">Approve</button><button type="button" onClick={()=>void adminReviewPayment(p.id,"rejected").then(()=>setAdminPayments(rows=>rows.filter(x=>x.id!==p.id))).catch(e=>setAdminMessage(e instanceof Error?e.message:"Rejection failed."))} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Reject</button></div></div>)}{!adminPayments.length?<p className="mt-2 text-sm text-mute">No pending payment requests.</p>:null}</section>:null}
       {upgradeFeature ? <UpgradeNotice feature={upgradeFeature} onClose={() => setUpgradeFeature(null)} /> : null}
