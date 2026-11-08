@@ -11,6 +11,36 @@ const INSTALL_KEY = "king-codes-install";
 
 type Mode = "qr" | "barcode";
 
+type BulkQrItem = { label: string; payload: string; dataUrl: string };
+function parseBulkCsv(source: string): { label: string; payload: string }[] {
+  const rows: string[][] = [];
+  let row: string[] = [], field = "", quoted = false;
+  for (let i=0;i<source.length;i++) {
+    const ch=source[i];
+    if (ch === '"') { if (quoted && source[i+1] === '"') { field += '"'; i++; } else quoted = !quoted; }
+    else if (ch === "," && !quoted) { row.push(field.trim()); field=""; }
+    else if ((ch === "\n" || ch === "\r") && !quoted) { if (field || row.length) { row.push(field.trim()); rows.push(row); } row=[]; field=""; if(ch==="\r" && source[i+1]==="\n")i++; }
+    else field += ch;
+  }
+  if (field || row.length) { row.push(field.trim()); rows.push(row); }
+  const first=rows[0]||[];
+  const hasHeader=first.some(x=>/^(label|name|title)$/i.test(x)) && first.some(x=>/^(payload|value|url|content)$/i.test(x));
+  const data=hasHeader?rows.slice(1):rows;
+  const labelIndex=hasHeader?Math.max(0,first.findIndex(x=>/^(label|name|title)$/i.test(x))):0;
+  const payloadIndex=hasHeader?Math.max(0,first.findIndex(x=>/^(payload|value|url|content)$/i.test(x))):1;
+  return data.map((r,i)=>({label:(r[labelIndex]||`QR ${i+1}`).slice(0,80),payload:(r[payloadIndex]||"").trim()})).filter(x=>x.payload).slice(0,100);
+}
+function printBulkQr(items: BulkQrItem[]) {
+  const frame=window.open("","_blank");
+  if(!frame) throw new Error("Allow pop-ups to print your bulk QR sheet.");
+  const cards=items.map(item=>`<article><img src="${item.dataUrl}" alt="QR"><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.payload)}</small></article>`).join("");
+  frame.document.write(`<!doctype html><html><head><title>King Codes - Bulk QR Sheet</title><style>body{font:12px Arial,sans-serif;margin:16px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}article{border:1px solid #ddd;border-radius:8px;padding:10px;display:flex;flex-direction:column;align-items:center;break-inside:avoid}img{width:150px;height:150px;object-fit:contain}strong{margin-top:6px}small{max-width:100%;overflow-wrap:anywhere;text-align:center;margin-top:4px}@media print{article{border:1px solid #aaa}}</style></head><body><h2>King Codes · Bulk QR Sheet</h2><div class="grid">${cards}</div><script>window.onload=()=>window.print()</script></body></html>`);
+  frame.document.close();
+}
+function escapeHtml(value:string) { return value.replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]||ch)); }
+
+
+
 type Draft = {
   message: string;
   mode: Mode;
@@ -163,6 +193,9 @@ function Home() {
   const [dynamicExpiry, setDynamicExpiry] = useState("");
   const [dynamicBusy, setDynamicBusy] = useState(false);
   const [editingDynamicId, setEditingDynamicId] = useState("");
+  const [bulkCsv, setBulkCsv] = useState("Label,Payload\\nWebsite,https://example.com\\nContact,+2348000000000");
+  const [bulkItems, setBulkItems] = useState<BulkQrItem[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   useEffect(() => {
     const draft = readDraft();
@@ -276,6 +309,28 @@ function Home() {
       void logAnalytics("created", saved.id);
     } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not save this code."); }
     finally { setSaving(false); }
+  }
+
+  async function handleBulkQr() {
+    if (!session) { setAccountMessage("Sign in to use bulk QR generation."); return; }
+    const rows=parseBulkCsv(bulkCsv);
+    if (!rows.length) { setAccountMessage("Add CSV rows with a label and payload."); return; }
+    if (rows.length>100) { setAccountMessage("A maximum of 100 QR codes can be generated at once."); return; }
+    setBulkBusy(true); setAccountMessage(""); setBulkItems([]);
+    try {
+      const maker=await import("@/lib/make-code");
+      const created:BulkQrItem[]=[];
+      for (const row of rows) {
+        const dataUrl=await maker.makeQr(row.payload);
+        const saved=await saveCode(row.label,"qr",row.payload);
+        created.push({...row,dataUrl});
+        void logAnalytics("created",saved.id,{source:"bulk_qr"});
+      }
+      setBulkItems(created);
+      setSavedCodes(await listCodes());
+      setAccountMessage(`${created.length} QR codes generated and saved to your account.`);
+    } catch(error) { setAccountMessage(error instanceof Error?error.message:"Bulk QR generation failed."); }
+    finally { setBulkBusy(false); }
   }
 
   async function handleCreateDynamicLink() {
@@ -565,6 +620,15 @@ function Home() {
         </details>
       </section>
 
+
+      {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-center gap-2"><Sparkles className="size-5 text-accent"/><h2 className="font-display text-xl text-ink">Bulk QR generator</h2><span className="rounded-full bg-paper px-2 py-1 text-xs font-bold text-accent">PRO</span></div>
+        <p className="mt-1 text-sm text-mute">Paste CSV data or upload a .csv file. Use two columns: Label and Payload. Generate up to 100 QR codes in one batch.</p>
+        <label className="mt-3 flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-dashed border-line bg-paper px-3 text-sm font-semibold text-ink">Upload CSV<input type="file" accept=".csv,text/csv" className="sr-only" onChange={e=>{const file=e.target.files?.[0];if(!file)return;const reader=new FileReader();reader.onload=()=>setBulkCsv(String(reader.result||""));reader.readAsText(file);e.target.value="";}}/></label>
+        <textarea value={bulkCsv} onChange={e=>setBulkCsv(e.target.value)} rows={6} className="mt-3 w-full rounded-lg bg-paper p-3 font-mono text-xs text-ink" placeholder={"Label,Payload\\nWebsite,https://example.com"}/>
+        <button type="button" disabled={bulkBusy||activePlan==="free"} onClick={()=>void handleBulkQr()} className="mt-3 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent disabled:opacity-40">{bulkBusy?"Generating and saving…":"Generate and save QR codes"}</button>
+        {bulkItems.length?<><p className="mt-3 text-sm font-semibold text-ink">{bulkItems.length} QR codes ready</p><button type="button" onClick={()=>{try{printBulkQr(bulkItems);}catch(e){setAccountMessage(e instanceof Error?e.message:"Could not open print sheet.");}}} className="mt-2 min-h-11 w-full rounded-lg bg-paper font-semibold text-ink">Print / Save all as PDF</button><div className="mt-3 grid grid-cols-2 gap-3">{bulkItems.slice(0,8).map((item,i)=><div key={i} className="rounded-lg bg-paper p-2"><img src={item.dataUrl} alt={item.label} className="mx-auto size-28"/><p className="truncate text-center text-xs font-semibold text-ink">{item.label}</p></div>)}</div></>:null}
+      </section> : null}
 
       {session && (activePlan === "pro" || activePlan === "business" || session.user.app_metadata?.role === "admin") ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center justify-between gap-2"><h2 className="font-display text-xl text-ink">Dynamic QR · Scan tracking</h2><span className="rounded-full bg-paper px-2 py-1 text-xs font-bold text-accent">PRO</span></div>
