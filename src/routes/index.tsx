@@ -245,7 +245,8 @@ function Home() {
     try {
       const saved = await saveCode(saveLabel.trim() || "My code", mode, message);
       setSavedCodes((items) => [saved, ...items]);
-      setAccountMessage("Code saved to your account.");\n      void logAnalytics("created", saved.id);
+      setAccountMessage("Code saved to your account.");
+      void logAnalytics("created", saved.id);
     } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not save this code."); }
     finally { setSaving(false); }
   }
