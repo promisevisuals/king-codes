@@ -196,6 +196,7 @@ function Home() {
   const [bulkCsv, setBulkCsv] = useState("Label,Payload\\nWebsite,https://example.com\\nContact,+2348000000000");
   const [bulkItems, setBulkItems] = useState<BulkQrItem[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [cardName,setCardName]=useState(""); const [cardCompany,setCardCompany]=useState(""); const [cardTitle,setCardTitle]=useState(""); const [cardPhone,setCardPhone]=useState(""); const [cardEmail,setCardEmail]=useState(""); const [cardWebsite,setCardWebsite]=useState(""); const [cardBusy,setCardBusy]=useState(false);
 
   useEffect(() => {
     const draft = readDraft();
@@ -309,6 +310,18 @@ function Home() {
       void logAnalytics("created", saved.id);
     } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not save this code."); }
     finally { setSaving(false); }
+  }
+
+  async function handleBusinessCard() {
+    if(!session){setAccountMessage("Sign in to save a digital business card.");return;}
+    if(!cardName.trim()){setAccountMessage("Enter the contact's name.");return;}
+    if(cardEmail.trim()&&!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(cardEmail.trim())){setAccountMessage("Enter a valid email address.");return;}
+    if(cardWebsite.trim()&&!cardWebsite.trim().startsWith("http")){setAccountMessage("Website must begin with https:// or http://.");return;}
+    const clean=(v:string)=>v.replace(/[\\n\\r;,]/g," ").trim();
+    const vcard=["BEGIN:VCARD","VERSION:3.0",`FN:${clean(cardName)}`,cardCompany.trim()?`ORG:${clean(cardCompany)}`:"",cardTitle.trim()?`TITLE:${clean(cardTitle)}`:"",cardPhone.trim()?`TEL;TYPE=CELL:${clean(cardPhone)}`:"",cardEmail.trim()?`EMAIL:${clean(cardEmail)}`:"",cardWebsite.trim()?`URL:${clean(cardWebsite)}`:"","END:VCARD"].filter(Boolean).join("\\n");
+    setCardBusy(true);setAccountMessage("");
+    try{const maker=await import("@/lib/make-code");const image=await maker.makeQr(vcard);const saved=await saveCode(`${cardName.trim()} · Business card`,"qr",vcard);setSavedCodes(items=>[saved,...items]);setMessage(vcard);setMode("qr");setDataUrl(image);setAccountMessage("Digital business card created and saved. Scan to add the contact.");void logAnalytics("created",saved.id,{source:"digital_business_card"});}
+    catch(error){setAccountMessage(error instanceof Error?error.message:"Could not create business card QR.");}finally{setCardBusy(false);}
   }
 
   async function handleBulkQr() {
@@ -641,6 +654,16 @@ function Home() {
         {dynamicLinks.slice(0,8).map(link=><div key={link.id} className="mt-2 rounded-lg bg-paper p-3"><div className="flex items-center justify-between gap-2"><p className="truncate text-sm font-semibold text-ink">{link.label}</p><span className="shrink-0 text-xs font-bold text-accent">{link.scan_count} scans</span></div><p className="mt-1 break-all text-xs text-mute">king-codes.vercel.app/r/{link.slug}</p><button type="button" onClick={()=>{setMessage(`https://king-codes.vercel.app/r/${link.slug}`);setMode("qr");}} className="mt-2 rounded-lg bg-card px-3 py-2 text-xs font-semibold text-ink">Load QR for download</button><button type="button" onClick={()=>{setEditingDynamicId(link.id);setDynamicLabel(link.label);setDynamicDestination(link.destination_url);}} className="ml-2 mt-2 rounded-lg bg-card px-3 py-2 text-xs font-semibold text-accent">Edit destination</button></div>)}
         {!dynamicLinks.length?<p className="mt-2 text-xs text-mute">No dynamic links yet.</p>:null}</div>
       </section> : session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Dynamic QR · Pro</h2><p className="mt-1 text-sm text-mute">Track scans, update destinations and set expiry or scan limits with Pro.</p><button type="button" onClick={()=>setUpgradeFeature("Dynamic QR and scan tracking")} className="mt-3 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent">View Pro plan</button></section> : null}
+      {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-center gap-2"><Building2 className="size-5 text-accent"/><h2 className="font-display text-xl text-ink">Digital business card</h2></div>
+        <p className="mt-1 text-sm text-mute">Create a QR code that lets people save your contact directly to their phone.</p>
+        <input value={cardName} onChange={e=>setCardName(e.target.value)} placeholder="Full name *" className="mt-3 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/>
+        <div className="mt-2 grid grid-cols-2 gap-2"><input value={cardCompany} onChange={e=>setCardCompany(e.target.value)} placeholder="Company" className="min-h-11 min-w-0 rounded-lg bg-paper px-3 text-sm text-ink"/><input value={cardTitle} onChange={e=>setCardTitle(e.target.value)} placeholder="Job title" className="min-h-11 min-w-0 rounded-lg bg-paper px-3 text-sm text-ink"/></div>
+        <div className="mt-2 grid grid-cols-2 gap-2"><input value={cardPhone} onChange={e=>setCardPhone(e.target.value)} placeholder="Phone number" className="min-h-11 min-w-0 rounded-lg bg-paper px-3 text-sm text-ink"/><input type="email" value={cardEmail} onChange={e=>setCardEmail(e.target.value)} placeholder="Email address" className="min-h-11 min-w-0 rounded-lg bg-paper px-3 text-sm text-ink"/></div>
+        <input value={cardWebsite} onChange={e=>setCardWebsite(e.target.value)} placeholder="Website (https://...)" className="mt-2 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/>
+        <button type="button" disabled={cardBusy||!cardName.trim()} onClick={()=>void handleBusinessCard()} className="mt-3 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent disabled:opacity-40">{cardBusy?"Creating…":"Create contact QR"}</button>
+      </section> : null}
+
       {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><div className="flex items-center justify-between"><h2 className="font-semibold text-ink">Analytics · 30 days</h2><button type="button" onClick={()=>void getAnalytics(30).then(setAnalytics).catch(e=>setAccountMessage(e instanceof Error?e.message:"Analytics unavailable."))} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Refresh</button></div><div className="mt-3 grid grid-cols-4 gap-2">{["created","download","share","scan"].map(k=><div key={k} className="rounded-lg bg-paper p-3"><p className="text-lg font-bold text-ink">{analytics.filter(x=>x.event_type===k).length}</p><p className="text-xs capitalize text-mute">{k}</p></div>)}</div></section>:null}
       {session?.user.app_metadata?.role==="admin" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Administrator · Payment review</h2><p className="mt-1 text-xs text-mute">{adminMessage}</p>{adminPayments.map(p=><div key={p.id} className="mt-3 rounded-xl bg-paper p-3"><p className="font-semibold text-ink">{p.plan.toUpperCase()} · ₦{Number(p.amount).toLocaleString("en-NG")}</p><p className="text-xs text-mute">{p.billing_period} · {p.payment_reference}</p><div className="mt-2 flex gap-2"><button type="button" onClick={()=>void adminReviewPayment(p.id,"approved").then(()=>setAdminPayments(rows=>rows.filter(x=>x.id!==p.id))).catch(e=>setAdminMessage(e instanceof Error?e.message:"Approval failed."))} className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-on-accent">Approve</button><button type="button" onClick={()=>void adminReviewPayment(p.id,"rejected").then(()=>setAdminPayments(rows=>rows.filter(x=>x.id!==p.id))).catch(e=>setAdminMessage(e instanceof Error?e.message:"Rejection failed."))} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Reject</button></div></div>)}{!adminPayments.length?<p className="mt-2 text-sm text-mute">No pending payment requests.</p>:null}</section>:null}
       {upgradeFeature ? <UpgradeNotice feature={upgradeFeature} onClose={() => setUpgradeFeature(null)} /> : null}
