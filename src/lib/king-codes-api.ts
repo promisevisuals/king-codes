@@ -31,7 +31,7 @@ async function authRequest(path: string, body: unknown) {
   return data;
 }
 export async function signUp(email: string, password: string, fullName: string) {
-  const data = await authRequest("signup", { email, password, data: { full_name: fullName } });
+  const confirmationUrl = "https://king-codes.vercel.app";\n  const data = await authRequest(`signup?redirect_to=${encodeURIComponent(confirmationUrl)}`, { email, password, data: { full_name: fullName } });
   if (data.access_token) saveSession(data as KCSession);
   return data as KCSession | { user: KCUser };
 }
