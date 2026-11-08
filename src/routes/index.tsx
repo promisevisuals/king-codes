@@ -293,7 +293,7 @@ function Home() {
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.22em] text-accent">Scan · Share · Connect</p>
-            <h1 className="mt-1 font-display text-4xl text-balance text-ink">King Codes</h1>
+            <h1 className="mt-1 font-display text-4xl text-balance text-accent">King Codes</h1>
           </div>
           <span className="rounded-full border border-line bg-card px-3 py-1.5 text-xs font-bold text-accent">FREE PLAN</span>
         </div>
@@ -319,14 +319,17 @@ function Home() {
           <p className="text-xs font-semibold text-mute">SAVED CODES · {savedCodes.length}</p>
           {savedCodes.slice(0, 5).map((code) => <button key={code.id} type="button" onClick={() => { setMessage(code.code_type === "protected" ? `${window.location.origin}/?protected=${code.id}` : code.payload); setMode(code.code_type === "barcode" ? "barcode" : "qr"); }} className="flex w-full items-center justify-between rounded-lg bg-paper px-3 py-2 text-left text-sm text-ink"><span className="truncate">{code.label}</span><span className="text-xs text-mute">{code.code_type}</span></button>)}
         </div> : null}
-        <div className="mt-4 rounded-xl border border-line p-3">
-          <p className="font-semibold text-ink">Upgrade request</p>
-          <p className="mt-1 text-xs text-mute">After paying through the official King Codes payment channel, submit your transfer reference for manual verification. Premium access is not activated until approved.</p>
-          <select value={paymentPlan} onChange={(e) => setPaymentPlan(e.target.value as "pro" | "business")} className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink"><option value="pro">Pro plan</option><option value="business">Business plan</option></select>
-          <input inputMode="decimal" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} placeholder="Amount paid (NGN)" className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink" />
-          <input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="Bank transfer reference" className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink" />
-          <button type="button" disabled={saving || !paymentReference.trim() || Number(paymentAmount) <= 0} onClick={() => { setSaving(true); void submitPayment(paymentPlan, Number(paymentAmount), paymentReference).then(() => { setPaymentReference(""); setAccountMessage("Payment reference submitted for review."); }).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not submit payment reference.")).finally(() => setSaving(false)); }} className="mt-2 min-h-10 w-full rounded-lg bg-paper font-semibold text-ink disabled:opacity-40">Submit payment reference</button>
-        </div>
+        <details className="mt-4 rounded-xl border border-line p-3">
+          <summary className="cursor-pointer list-none font-semibold text-ink">Upgrade to Pro or Business</summary>
+          <p className="mt-2 text-xs text-mute">Payment instructions and prices will appear here once the official King Codes payment details are configured. Do not transfer money using unofficial details.</p>
+          {session ? <>
+            <label className="mt-3 block text-sm font-medium text-ink">Choose a plan</label>
+            <select value={paymentPlan} onChange={(e) => setPaymentPlan(e.target.value as "pro" | "business")} className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink"><option value="pro">Pro plan</option><option value="business">Business plan</option></select>
+            <input inputMode="decimal" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} placeholder="Amount paid (NGN)" className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink" />
+            <input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="Bank transfer reference" className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink" />
+            <button type="button" disabled={saving || !paymentReference.trim() || Number(paymentAmount) <= 0} onClick={() => { setSaving(true); void submitPayment(paymentPlan, Number(paymentAmount), paymentReference).then(() => { setPaymentReference(""); setAccountMessage("Payment reference submitted for review."); }).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not submit payment reference.")).finally(() => setSaving(false)); }} className="mt-2 min-h-10 w-full rounded-lg bg-paper font-semibold text-ink disabled:opacity-40">Submit payment reference</button>
+          </> : <p className="mt-2 text-sm text-mute">Sign in to submit a payment reference.</p>}
+        </details>
         <p className="mt-2 text-sm text-mute" role="status">{accountMessage}</p>
       </section>
 
