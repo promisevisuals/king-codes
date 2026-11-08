@@ -49,6 +49,8 @@ BEGIN
        OR coalesce(sub.grace_until,sub.expires_at)<now()
     THEN RAISE EXCEPTION 'An active King Codes Business subscription is required to register employees.'; END IF;
   END IF;
+  -- Serialize employee creation per organisation to enforce the 50-staff cap under concurrency.
+  PERFORM pg_advisory_xact_lock(hashtextextended(NEW.organisation_id::text, 2));
   SELECT count(*) INTO current_count FROM public.king_codes_employees WHERE organisation_id=NEW.organisation_id AND active=true;
   IF current_count>=50 THEN RAISE EXCEPTION 'The Business plan includes up to 50 active employees.'; END IF;
   RETURN NEW;
