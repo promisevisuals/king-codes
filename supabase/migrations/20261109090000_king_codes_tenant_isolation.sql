@@ -1,5 +1,19 @@
 begin;
 
+-- Explicitly enable RLS so a fresh database enforces the policies below.
+-- PIN attempts and billing configuration remain server-only; no client
+-- policies are created for either table.
+alter table public.king_codes_profiles enable row level security;
+alter table public.king_codes_codes enable row level security;
+alter table public.king_codes_organisations enable row level security;
+alter table public.king_codes_employees enable row level security;
+alter table public.king_codes_attendance enable row level security;
+alter table public.king_codes_payment_requests enable row level security;
+alter table public.king_codes_subscriptions enable row level security;
+alter table public.king_codes_analytics_events enable row level security;
+alter table public.king_codes_billing_config enable row level security;
+alter table public.king_codes_pin_attempts enable row level security;
+
 -- Explicit tenant isolation for every user/business-owned King Codes table.
 -- These policies are intentionally included in the repository migration so
 -- the database security is reproducible from source control.
