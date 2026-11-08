@@ -215,7 +215,7 @@ function Home() {
   const name = fileName(mode);
 
   useEffect(() => {
-    if (session) void getSubscription().then(s=>setActivePlan(s.plan==="free"?"free":s.status==="active"?"business":"free")).catch(()=>setActivePlan("free"));
+    if (session?.user.app_metadata?.role === "admin") setActivePlan("business"); else if (session) void getSubscription().then(s=>setActivePlan(s.status==="active" ? s.plan : "free")).catch(()=>setActivePlan("free"));
     if (session?.user.app_metadata?.role === "admin") void adminListPayments().then(setAdminPayments).catch(e => setAdminMessage(e instanceof Error ? e.message : "Admin access unavailable."));
     if (!session) { setSavedCodes([]); setOrganisations([]); setEmployees([]); setSelectedOrg(""); return; }
     void listCodes().then(setSavedCodes).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load saved codes."));
