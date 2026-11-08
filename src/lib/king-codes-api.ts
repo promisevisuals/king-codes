@@ -181,3 +181,15 @@ export async function getSubscription() {
  const rows=await rest("king_codes_subscriptions?select=plan,status,expires_at,grace_until&limit=1");
  return (rows?.[0]||{plan:"free",status:"free",expires_at:null,grace_until:null}) as {plan:string;status:string;expires_at:string|null;grace_until:string|null};
 }
+
+export type KCInventoryProduct = { id:string; name:string; sku:string; barcode_value:string; quantity:number; low_stock_threshold:number; unit:string; created_at:string; updated_at:string };
+export async function listInventoryProducts() {
+ return await rest("king_codes_inventory_products?select=id,name,sku,barcode_value,quantity,low_stock_threshold,unit,created_at,updated_at&order=name.asc") as KCInventoryProduct[];
+}
+export async function createInventoryProduct(input:{name:string;sku:string;barcode_value:string;quantity:number;low_stock_threshold:number;unit:string}) {
+ const rows=await rest("king_codes_inventory_products?select=id,name,sku,barcode_value,quantity,low_stock_threshold,unit,created_at,updated_at",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(input)});
+ return rows[0] as KCInventoryProduct;
+}
+export async function adjustInventoryStock(productId:string,delta:number,reason:string) {
+ return await rest("rpc/king_codes_inventory_adjust_stock",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify({p_product_id:productId,p_delta:delta,p_reason:reason})}) as KCInventoryProduct;
+}
