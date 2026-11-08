@@ -402,7 +402,8 @@ function Home() {
   async function refreshInventory() {
     try{setInventoryProducts(await listInventoryProducts());}catch(e){setAccountMessage(e instanceof Error?e.message:"Could not refresh inventory.");}
   }
-\n  async function handleCreateOrg() {
+
+  async function handleCreateOrg() {
     try { const org = await createOrganisation(orgName.trim()); setOrganisations((items) => [org, ...items]); setSelectedOrg(org.id); setOrgName(""); setAccountMessage("Business workspace created."); }
     catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not create business."); }
   }
