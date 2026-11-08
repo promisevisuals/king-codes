@@ -1,6 +1,3 @@
-// Deployed King Codes gateway (version 3).
-// PINs are salted and derived with PBKDF2-SHA256 (150,000 iterations).
-// Eight FAILED attempts per code/IP pair within 15 minutes trigger a 15-minute lockout.
 import { createClient } from "npm:@supabase/supabase-js@2";
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Content-Type":"application/json"};
 const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:cors});
@@ -14,12 +11,50 @@ Deno.serve(async req=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
  if(req.method!=="POST")return reply({error:"Method not allowed"},405);
  let input:Record<string,unknown>;try{input=await req.json();}catch{return reply({error:"Invalid request"},400);}
+ if(input.action==="signup-email-otp"){
+  const email=typeof input.email==="string"?input.email.trim().toLowerCase():"",password=typeof input.password==="string"?input.password:"",fullName=typeof input.full_name==="string"?input.full_name.trim().slice(0,100):"";
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||password.length<6||!fullName)return reply({error:"Enter your name, a valid email and a password of at least 6 characters."},400);
+  const resendKey=Deno.env.get("RESEND_API_KEY");if(!resendKey)return reply({error:"Email OTP is not configured yet. Add the Resend API key to King Codes server secrets."},503);
+  const {data,error}=await admin.auth.admin.generateLink({type:"signup",email,password,options:{data:{full_name:fullName}}});
+  if(error||!data?.properties?.email_otp)return reply({error:error?.message||"Could not create verification code."},400);
+  const otp=String(data.properties.email_otp);
+  const sent=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+resendKey,"Content-Type":"application/json"},body:JSON.stringify({from:"King Codes <no-reply@beaconhillacademy.com.ng>",to:[email],subject:"Your King Codes verification code",html:`<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:28px;color:#171717"><h2>Verify your King Codes account</h2><p>Enter this one-time code to finish creating your account:</p><div style="font-size:32px;font-weight:700;letter-spacing:10px;padding:18px 0">${otp}</div><p>This code expires shortly. If you did not request it, ignore this email.</p></div>`})});
+  if(!sent.ok)return reply({error:"We could not deliver the verification email. Please try again shortly."},502);
+  return reply({pending:true});
+ }
+
+ if(input.action==="create-dynamic"){
+  const user=await userFrom(req);if(!user)return reply({error:"Sign in to create a dynamic QR."},401);
+  const {data:sub}=await admin.from("king_codes_subscriptions").select("plan,status,expires_at,grace_until").eq("user_id",user.id).maybeSingle();
+  const expiry=sub?.grace_until||sub?.expires_at;
+  const paid=!!sub&&sub.status==="active"&&!!expiry&&new Date(expiry).getTime()>Date.now()&&["pro","business"].includes(sub.plan);
+  if(user.app_metadata?.role!=="admin"&&!paid)return reply({error:"Dynamic QR codes are a Pro feature. Upgrade to continue."},403);
+  const label=typeof input.label==="string"?input.label.trim().slice(0,80):"Dynamic QR";
+  const destination=typeof input.destination_url==="string"?input.destination_url.trim():"";
+  let parsed:URL;try{parsed=new URL(destination);}catch{return reply({error:"Enter a valid destination URL."},400);}
+  if(!["http:","https:"].includes(parsed.protocol))return reply({error:"Only HTTP and HTTPS destination links are supported."},400);
+  const maxScans=input.max_scans===null||input.max_scans===undefined||input.max_scans===""?null:Number(input.max_scans);
+  if(maxScans!==null&&(!Number.isInteger(maxScans)||maxScans<1||maxScans>1000000))return reply({error:"Scan limit must be a whole number between 1 and 1,000,000."},400);
+  let expiresAt:string|null=null;
+  if(typeof input.expires_at==="string"&&input.expires_at.trim()){const d=new Date(input.expires_at);if(Number.isNaN(d.getTime())||d.getTime()<=Date.now())return reply({error:"Expiry must be a future date and time."},400);expiresAt=d.toISOString();}
+  const bytes=crypto.getRandomValues(new Uint8Array(9));const slug=btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+  const {data,error}=await admin.from("king_codes_dynamic_links").insert({user_id:user.id,slug,label:label||"Dynamic QR",destination_url:parsed.toString(),max_scans:maxScans,expires_at:expiresAt}).select("id,slug,label,destination_url,max_scans,expires_at,scan_count,created_at").single();
+  if(error||!data)return reply({error:"Could not create dynamic QR. Please try again."},500);
+  return reply({...data,short_url:"https://king-codes.vercel.app/r/"+slug});
+ }
+ if(input.action==="resolve-dynamic"){
+  const slug=typeof input.slug==="string"?input.slug:"";
+  if(!/^[A-Za-z0-9_-]{8,24}$/.test(slug))return reply({error:"This dynamic QR link is invalid."},400);
+  const {data,error}=await admin.rpc("king_codes_resolve_dynamic_link",{p_slug:slug});
+  if(error||!data)return reply({error:"This dynamic QR link is temporarily unavailable."},503);
+  if(!data.ok){const messages:Record<string,string>={not_found:"This dynamic QR link was not found.",disabled:"This dynamic QR link has been disabled.",expired:"This dynamic QR link has expired.",limit_reached:"This dynamic QR link has reached its scan limit."};return reply({error:messages[data.reason]||"This dynamic QR link is unavailable."},data.reason==="not_found"?404:410);}
+  await admin.from("king_codes_analytics_events").insert({owner_id:data.user_id,event_type:"scan",metadata:{source:"dynamic_qr",dynamic_link_id:data.id,scan_count:data.scan_count}});
+  return reply({redirect_url:data.destination_url,scan_count:data.scan_count});
+ }
  if(input.action==="resolve"){
   const id=typeof input.id==="string"?input.id:"",pin=input.pin;
   if(!/^[0-9a-f-]{36}$/i.test(id)||!validPin(pin))return reply({error:"Enter a valid code and 4–8 digit PIN."},400);
-  // Trust only the edge proxy IP header; never accept a client-supplied X-Forwarded-For value.
-  const ip=req.headers.get("cf-connecting-ip")||"unknown";
-  const ipKey=await derive(ip,"king-codes-ip-limit-v1");
+  const ip=req.headers.get("cf-connecting-ip")||"unknown",ipKey=await derive(ip,"king-codes-ip-limit-v1");
   const {data,error}=await admin.from("king_codes_codes").select("id,user_id,label,payload,pin_hash").eq("id",id).eq("code_type","protected").not("pin_hash","is",null).maybeSingle();
   if(error||!data)return reply({error:"This protected code is unavailable."},404);
   const [salt,expected]=String(data.pin_hash).split(":"),ok=!!salt&&!!expected&&await derive(pin,salt)===expected;
