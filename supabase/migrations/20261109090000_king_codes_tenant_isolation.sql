@@ -1,0 +1,80 @@
+begin;
+
+-- Explicit tenant isolation for every user/business-owned King Codes table.
+-- These policies are intentionally included in the repository migration so
+-- the database security is reproducible from source control.
+
+drop policy if exists "kc profile owner" on public.king_codes_profiles;
+create policy "kc profile owner" on public.king_codes_profiles
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+drop policy if exists "kc codes owner" on public.king_codes_codes;
+create policy "kc codes owner" on public.king_codes_codes
+  for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+drop policy if exists "kc organisations owner" on public.king_codes_organisations;
+create policy "kc organisations owner" on public.king_codes_organisations
+  for all to authenticated
+  using (owner_id = (select auth.uid()))
+  with check (owner_id = (select auth.uid()));
+
+drop policy if exists "kc employees org owner" on public.king_codes_employees;
+create policy "kc employees org owner" on public.king_codes_employees
+  for all to authenticated
+  using (exists (
+    select 1 from public.king_codes_organisations o
+    where o.id = organisation_id and o.owner_id = (select auth.uid())
+  ))
+  with check (exists (
+    select 1 from public.king_codes_organisations o
+    where o.id = organisation_id and o.owner_id = (select auth.uid())
+  ));
+
+drop policy if exists "kc attendance org owner" on public.king_codes_attendance;
+create policy "kc attendance org owner" on public.king_codes_attendance
+  for all to authenticated
+  using (exists (
+    select 1 from public.king_codes_organisations o
+    where o.id = organisation_id and o.owner_id = (select auth.uid())
+  ))
+  with check (exists (
+    select 1 from public.king_codes_organisations o
+    where o.id = organisation_id and o.owner_id = (select auth.uid())
+  ));
+
+drop policy if exists "kc payments owner create" on public.king_codes_payment_requests;
+create policy "kc payments owner create" on public.king_codes_payment_requests
+  for insert to authenticated
+  with check (user_id = (select auth.uid()));
+
+drop policy if exists "kc payments owner read" on public.king_codes_payment_requests;
+create policy "kc payments owner read" on public.king_codes_payment_requests
+  for select to authenticated
+  using (user_id = (select auth.uid()));
+
+drop policy if exists "kc subscriptions owner read" on public.king_codes_subscriptions;
+create policy "kc subscriptions owner read" on public.king_codes_subscriptions
+  for select to authenticated
+  using (user_id = (select auth.uid()));
+
+drop policy if exists "king_codes_analytics_owner_insert" on public.king_codes_analytics_events;
+create policy "king_codes_analytics_owner_insert" on public.king_codes_analytics_events
+  for insert to authenticated
+  with check (
+    owner_id = (select auth.uid())
+    and (code_id is null or exists (
+      select 1 from public.king_codes_codes c
+      where c.id = code_id and c.user_id = (select auth.uid())
+    ))
+  );
+
+drop policy if exists "king_codes_analytics_owner_read" on public.king_codes_analytics_events;
+create policy "king_codes_analytics_owner_read" on public.king_codes_analytics_events
+  for select to authenticated
+  using (owner_id = (select auth.uid()));
+
+commit;
