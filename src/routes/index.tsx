@@ -32,6 +32,13 @@ function readDraft(): Draft | null {
   }
 }
 
+function localDateInput(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function fileName(mode: Mode): string {
   return mode === "qr" ? "message-qr.png" : "message-barcode.png";
 }
@@ -215,14 +222,18 @@ function Home() {
   const name = fileName(mode);
 
   useEffect(() => {
-    if (session?.user.app_metadata?.role === "admin") setActivePlan("business"); else if (session) void getSubscription().then(s=>setActivePlan(s.status==="active" ? s.plan : "free")).catch(()=>setActivePlan("free"));
+    if (session?.user.app_metadata?.role === "admin") setActivePlan("business"); else if (session) { setActivePlan("free"); void getSubscription().then(s=>{ const end=s.grace_until||s.expires_at; const valid=s.status==="active" && !!end && new Date(end).getTime()>Date.now(); setActivePlan(valid ? s.plan : "free"); }).catch(()=>setActivePlan("free")); } else setActivePlan("free");
     if (session?.user.app_metadata?.role === "admin") void adminListPayments().then(setAdminPayments).catch(e => setAdminMessage(e instanceof Error ? e.message : "Admin access unavailable."));
     if (!session) { setSavedCodes([]); setOrganisations([]); setEmployees([]); setSelectedOrg(""); return; }
     void listCodes().then(setSavedCodes).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load saved codes."));
     void listOrganisations().then((items) => { setOrganisations(items); if (items[0]) setSelectedOrg(items[0].id); }).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load businesses."));
   }, [session]);
   useEffect(() => {
-    if (selectedOrg) void listEmployees(selectedOrg).then(setEmployees).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load employees."));
+    if (!selectedOrg) { setEmployees([]); setAttendanceRows([]); return; }
+    void listEmployees(selectedOrg).then(setEmployees).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load employees."));
+    const now = new Date();
+    const from = localDateInput(new Date(now.getFullYear(), now.getMonth(), 1));
+    void getAttendanceReport(selectedOrg, from, localDateInput()).then(setAttendanceRows).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load attendance report."));
   }, [selectedOrg]);
 
   async function handleAccount() {
@@ -262,8 +273,13 @@ function Home() {
   }
   async function handleAttendance(employeeId: string) {
     if (!selectedOrg) return;
-    try { await markAttendance(selectedOrg, employeeId, new Date().toLocaleDateString("en-CA"), "manual"); setAccountMessage("Attendance recorded for today."); }
-    catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not record attendance."); }
+    try {
+      await markAttendance(selectedOrg, employeeId, localDateInput(), "manual");
+      const now = new Date();
+      const from = localDateInput(new Date(now.getFullYear(), now.getMonth(), 1));
+      setAttendanceRows(await getAttendanceReport(selectedOrg, from, localDateInput()));
+      setAccountMessage("Attendance recorded for today.");
+    } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not record attendance."); }
   }
 
   async function handleProtectedCode() {
@@ -333,7 +349,7 @@ function Home() {
         <p className="mt-2 text-sm text-mute" role="status">{accountMessage}</p>
       </section>
 
-      {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+      {session && (activePlan === "business" || session.user.app_metadata?.role === "admin") ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center gap-2"><Building2 className="size-5 text-accent"/><h2 className="font-display text-xl text-ink">Business attendance</h2></div>
         <p className="mt-1 text-sm text-mute">Create a workspace, register staff and record daily attendance.</p>
         {organisations.length ? <select value={selectedOrg} onChange={(e) => setSelectedOrg(e.target.value)} className="mt-3 min-h-11 w-full rounded-lg bg-paper px-3 text-ink">{organisations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select> : null}
@@ -341,7 +357,7 @@ function Home() {
         {selectedOrg ? <><div className="mt-3 grid grid-cols-2 gap-2"><input value={employeeName} onChange={(e) => setEmployeeName(e.target.value)} placeholder="Employee name" className="min-h-10 rounded-lg bg-paper px-3 text-sm text-ink"/><input value={employeeCode} onChange={(e) => setEmployeeCode(e.target.value)} placeholder="Staff ID" className="min-h-10 rounded-lg bg-paper px-3 text-sm text-ink"/></div><div className="mt-2 flex gap-2"><input value={employeePhone} onChange={(e) => setEmployeePhone(e.target.value)} placeholder="Phone (optional)" className="min-h-10 min-w-0 flex-1 rounded-lg bg-paper px-3 text-sm text-ink"/><button type="button" disabled={!employeeName.trim() || !employeeCode.trim()} onClick={() => void handleAddEmployee()} className="rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">Add staff</button></div>
         <p className="mt-3 text-xs font-bold uppercase tracking-wide text-mute">Staff · {employees.length}</p>{employees.map((employee) => <div key={employee.id} className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-paper px-3 py-2"><div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{employee.full_name}</p><p className="text-xs text-mute">{employee.employee_code}</p></div><button type="button" onClick={() => void handleAttendance(employee.id)} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-on-accent">Mark present</button></div>)}</> : null}
 
-        <div className="mt-4 border-t border-line pt-3"><div className="flex items-center justify-between"><h3 className="font-semibold text-ink">Attendance report</h3><button type="button" onClick={()=>{if(selectedOrg)void getAttendanceReport(selectedOrg,new Date(Date.now()-30*86400000).toISOString().slice(0,10),new Date().toISOString().slice(0,10)).then(setAttendanceRows).catch(e=>setAccountMessage(e instanceof Error?e.message:"Report unavailable."));}} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Last 30 days</button></div><p className="mt-2 text-xs text-mute">{attendanceRows.length} records · {new Set(attendanceRows.map(x=>x.attendance_day)).size} attendance days</p>{attendanceRows.slice(0,10).map((r,i)=><div key={i} className="flex justify-between border-b border-line py-1 text-xs text-ink"><span>{r.attendance_day}</span><span>{employees.find(e=>e.id===r.employee_id)?.full_name||"Staff"} · {r.method}</span></div>)}<button type="button" disabled={!attendanceRows.length} onClick={()=>{const csv=["Date,Employee,Method",...attendanceRows.map(r=>[r.attendance_day,employees.find(e=>e.id===r.employee_id)?.full_name||r.employee_id,r.method].join(","))].join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="attendance-report.csv";a.click();URL.revokeObjectURL(a.href);}} className="mt-2 rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink disabled:opacity-40">Export CSV</button></div>      </section> : null}
+        <div className="mt-4 border-t border-line pt-3"><div className="flex items-center justify-between"><h3 className="font-semibold text-ink">Attendance report</h3><button type="button" onClick={()=>{if(selectedOrg)void getAttendanceReport(selectedOrg,new Date(Date.now()-30*86400000).toISOString().slice(0,10),new Date().toISOString().slice(0,10)).then(setAttendanceRows).catch(e=>setAccountMessage(e instanceof Error?e.message:"Report unavailable."));}} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Last 30 days</button></div><p className="mt-2 text-xs text-mute">{attendanceRows.length} records · {new Set(attendanceRows.map(x=>x.attendance_day)).size} attendance days</p>{attendanceRows.slice(0,10).map((r,i)=><div key={i} className="flex justify-between border-b border-line py-1 text-xs text-ink"><span>{r.attendance_day}</span><span>{employees.find(e=>e.id===r.employee_id)?.full_name||"Staff"} · {r.method}</span></div>)}<button type="button" disabled={!attendanceRows.length} onClick={()=>{const csv=["Date,Employee,Method",...attendanceRows.map(r=>[r.attendance_day,employees.find(e=>e.id===r.employee_id)?.full_name||r.employee_id,r.method].join(","))].join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="attendance-report.csv";a.click();URL.revokeObjectURL(a.href);}} className="mt-2 rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink disabled:opacity-40">Export CSV</button></div>      </section> : session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-display text-xl text-ink">Business attendance</h2><p className="mt-1 text-sm text-mute">Staff registration and attendance are included in the Business plan (up to 50 employees).</p><p className="mt-2 font-semibold text-accent">₦{billingConfig?.business_monthly_ngn.toLocaleString("en-NG") ?? "9,500"} / month · ₦{billingConfig?.business_yearly_ngn.toLocaleString("en-NG") ?? "95,000"} / year</p><button type="button" onClick={() => setUpgradeFeature("Business attendance and staff management")} className="mt-3 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent">View Business plan</button></section> : null}
 
       {protectedCodeId ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center gap-2"><LockKeyhole className="size-5 text-accent"/><h2 className="font-semibold text-ink">Protected message</h2></div>
@@ -485,11 +501,11 @@ function Home() {
           <PremiumTile icon={<ShieldCheck className="size-4" />} title="Secure sharing" detail="Private code destinations" onClick={() => setUpgradeFeature("Secure sharing")} />
           <PremiumTile icon={<Building2 className="size-4" />} title="Business tools" detail="Attendance and reports" onClick={() => setUpgradeFeature("Business tools")} />
         </div>
-        {session ? <div className="mt-4 rounded-xl border border-line bg-paper p-3">
+        {session && (activePlan === "pro" || activePlan === "business") ? <div className="mt-4 rounded-xl border border-line bg-paper p-3">
           <p className="font-semibold text-ink">Create a PIN-protected QR</p><p className="mt-1 text-xs text-mute">Your message is stored behind a secure PIN screen. Share the PIN separately from the QR.</p>
           <input inputMode="numeric" maxLength={8} value={pinValue} onChange={(e) => setPinValue(e.target.value.replace(/\D/g, "").slice(0, 8))} placeholder="Choose a 4–8 digit PIN" className="mt-2 min-h-11 w-full rounded-lg bg-card px-3 text-ink" />
           <button type="button" disabled={saving || pinValue.length < 4 || !message.trim()} onClick={() => void handleProtectedCode()} className="mt-2 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent disabled:opacity-40">Create protected QR</button>
-        </div> : null}
+        </div> : session ? <button type="button" onClick={() => setUpgradeFeature("PIN-protected codes")} className="mt-4 min-h-11 w-full rounded-xl border border-line bg-paper font-semibold text-accent">PIN protection is a Pro feature · Upgrade</button> : null}
         <button type="button" onClick={() => setUpgradeFeature("King Codes Pro and Business plans")} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 font-semibold text-on-accent">
           Explore Pro & Business <ArrowRight className="size-4" />
         </button>
