@@ -142,3 +142,8 @@ async function adminGateway(action:string,extra:Record<string,unknown>={}) {
 }
 export async function adminListPayments() { return (await adminGateway("admin-list-payments")).requests as KCPaymentRequest[]; }
 export async function adminReviewPayment(id:string,decision:"approved"|"rejected") { return await adminGateway("admin-review-payment",{id,decision}); }
+
+export async function getSubscription() {
+ const rows=await rest("king_codes_subscriptions?select=plan,status,expires_at,grace_until&limit=1");
+ return (rows?.[0]||{plan:"free",status:"free",expires_at:null,grace_until:null}) as {plan:string;status:string;expires_at:string|null;grace_until:string|null};
+}
