@@ -270,7 +270,8 @@ function Home() {
     if (session?.user.app_metadata?.role === "admin") void adminListPayments().then(setAdminPayments).catch(e => setAdminMessage(e instanceof Error ? e.message : "Admin access unavailable."));
     if (!session) { setSavedCodes([]); setOrganisations([]); setEmployees([]); setSelectedOrg(""); return; }
     void listCodes().then(setSavedCodes).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load saved codes."));
-    void listDynamicLinks().then(setDynamicLinks).catch(() => setDynamicLinks([]));\n    void listInventoryProducts().then(setInventoryProducts).catch(() => setInventoryProducts([]));
+    void listDynamicLinks().then(setDynamicLinks).catch(() => setDynamicLinks([]));
+    void listInventoryProducts().then(setInventoryProducts).catch(() => setInventoryProducts([]));
     void listOrganisations().then((items) => { setOrganisations(items); if (items[0]) setSelectedOrg(items[0].id); }).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load businesses."));
   }, [session]);
   useEffect(() => {
