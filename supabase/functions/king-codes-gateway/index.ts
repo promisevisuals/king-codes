@@ -42,6 +42,17 @@ Deno.serve(async req=>{
   if(error||!data)return reply({error:"Could not create dynamic QR. Please try again."},500);
   return reply({...data,short_url:"https://king-codes.vercel.app/r/"+slug});
  }
+
+ if(input.action==="update-dynamic"){
+  const user=await userFrom(req);if(!user)return reply({error:"Sign in to update this dynamic QR."},401);
+  const id=typeof input.id==="string"?input.id:"",destination=typeof input.destination_url==="string"?input.destination_url.trim():"",label=typeof input.label==="string"?input.label.trim().slice(0,80):"";
+  if(!/^[0-9a-f-]{36}$/i.test(id))return reply({error:"Invalid dynamic QR."},400);
+  let parsed:URL;try{parsed=new URL(destination);}catch{return reply({error:"Enter a valid destination URL."},400);}
+  if(!["http:","https:"].includes(parsed.protocol))return reply({error:"Only HTTP and HTTPS links are supported."},400);
+  const {data,error}=await admin.from("king_codes_dynamic_links").update({destination_url:parsed.toString(),label:label||"Dynamic QR"}).eq("id",id).eq("user_id",user.id).select("id,slug,label,destination_url,max_scans,expires_at,scan_count,created_at").maybeSingle();
+  if(error||!data)return reply({error:"Could not update this dynamic QR."},404);
+  return reply({...data,short_url:"https://king-codes.vercel.app/r/"+data.slug});
+ }
  if(input.action==="resolve-dynamic"){
   const slug=typeof input.slug==="string"?input.slug:"";
   if(!/^[A-Za-z0-9_-]{8,24}$/.test(slug))return reply({error:"This dynamic QR link is invalid."},400);
