@@ -289,7 +289,8 @@ function Home() {
     if (!dataUrl) return;
     setStatus("");
     try {
-      await shareCode(dataUrl, name);\n      void logAnalytics("share");
+      await shareCode(dataUrl, name);
+      void logAnalytics("share");
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
       downloadCode(dataUrl, name);
