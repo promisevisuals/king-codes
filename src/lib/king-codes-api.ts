@@ -31,10 +31,17 @@ async function authRequest(path: string, body: unknown) {
   return data;
 }
 export async function signUp(email: string, password: string, fullName: string) {
-  const confirmationUrl = "https://king-codes.vercel.app";
-  const data = await authRequest(`signup?redirect_to=${encodeURIComponent(confirmationUrl)}`, { email, password, data: { full_name: fullName } });
-  if (data.access_token) saveSession(data as KCSession);
-  return data as KCSession | { user: KCUser };
+  if (!GATEWAY) throw new Error("Signup verification is not configured.");
+  const { key } = config();
+  const response = await fetch(GATEWAY, { method: "POST", headers: { "Content-Type": "application/json", apikey: key, Authorization: `Bearer ${key}` }, body: JSON.stringify({ action: "signup-email-otp", email: email.trim(), password, full_name: fullName.trim() }) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Could not send verification code.");
+  return data as { pending: true };
+}
+export async function verifySignupOtp(email: string, token: string) {
+  const data = await authRequest("verify", { email: email.trim(), token, type: "signup" });
+  saveSession(data as KCSession);
+  return data as KCSession;
 }
 export async function signIn(email: string, password: string) {
   const data = await authRequest("token?grant_type=password", { email, password });
