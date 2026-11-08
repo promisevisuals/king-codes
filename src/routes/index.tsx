@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, createOrganisation, createProtectedCode, getBillingConfig, getSession, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, signIn, signOut, signUp, type KCBillingConfig, type KCEmployee, type KCOrganisation, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, getAnalytics, getAttendanceReport, getBillingConfig, getSession, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, signIn, signOut, signUp, type KCBillingConfig, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -141,6 +141,11 @@ function Home() {
   const [billingConfig, setBillingConfig] = useState<KCBillingConfig | null>(null);
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "yearly">("monthly");
   const [billingMessage, setBillingMessage] = useState("");
+  const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
+  const [analytics, setAnalytics] = useState<{event_type:string;occurred_at:string}[]>([]);
+  const [attendanceRows, setAttendanceRows] = useState<{attendance_day:string;employee_id:string;method:string}[]>([]);
+  const [adminPayments, setAdminPayments] = useState<KCPaymentRequest[]>([]);
+  const [adminMessage, setAdminMessage] = useState("");
 
   useEffect(() => {
     const draft = readDraft();
@@ -185,7 +190,7 @@ function Home() {
       try {
         const maker = await import("@/lib/make-code");
         const url =
-          mode === "qr" ? await maker.makeQr(message) : maker.makeBarcode(message, showText);
+          mode === "qr" ? (logoDataUrl ? await maker.makeQrWithLogo(message, logoDataUrl) : await maker.makeQr(message)) : maker.makeBarcode(message, showText);
         if (!cancel) {
           setDataUrl(url);
           setNote("");
@@ -203,12 +208,13 @@ function Home() {
     return () => {
       cancel = true;
     };
-  }, [message, mode, showText]);
+  }, [message, mode, showText, logoDataUrl]);
 
   const count = lengthLabel(message, mode);
   const name = fileName(mode);
 
   useEffect(() => {
+    if (session?.user.app_metadata?.role === "admin") void adminListPayments().then(setAdminPayments).catch(e => setAdminMessage(e instanceof Error ? e.message : "Admin access unavailable."));
     if (!session) { setSavedCodes([]); setOrganisations([]); setEmployees([]); setSelectedOrg(""); return; }
     void listCodes().then(setSavedCodes).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load saved codes."));
     void listOrganisations().then((items) => { setOrganisations(items); if (items[0]) setSelectedOrg(items[0].id); }).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load businesses."));
@@ -330,7 +336,8 @@ function Home() {
         <div className="mt-3 flex gap-2"><input value={orgName} onChange={(e) => setOrgName(e.target.value)} placeholder="Business / organisation name" className="min-h-10 min-w-0 flex-1 rounded-lg bg-paper px-3 text-sm text-ink"/><button type="button" disabled={!orgName.trim()} onClick={() => void handleCreateOrg()} className="rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">Create</button></div>
         {selectedOrg ? <><div className="mt-3 grid grid-cols-2 gap-2"><input value={employeeName} onChange={(e) => setEmployeeName(e.target.value)} placeholder="Employee name" className="min-h-10 rounded-lg bg-paper px-3 text-sm text-ink"/><input value={employeeCode} onChange={(e) => setEmployeeCode(e.target.value)} placeholder="Staff ID" className="min-h-10 rounded-lg bg-paper px-3 text-sm text-ink"/></div><div className="mt-2 flex gap-2"><input value={employeePhone} onChange={(e) => setEmployeePhone(e.target.value)} placeholder="Phone (optional)" className="min-h-10 min-w-0 flex-1 rounded-lg bg-paper px-3 text-sm text-ink"/><button type="button" disabled={!employeeName.trim() || !employeeCode.trim()} onClick={() => void handleAddEmployee()} className="rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">Add staff</button></div>
         <p className="mt-3 text-xs font-bold uppercase tracking-wide text-mute">Staff · {employees.length}</p>{employees.map((employee) => <div key={employee.id} className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-paper px-3 py-2"><div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{employee.full_name}</p><p className="text-xs text-mute">{employee.employee_code}</p></div><button type="button" onClick={() => void handleAttendance(employee.id)} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-on-accent">Mark present</button></div>)}</> : null}
-      </section> : null}
+
+        <div className="mt-4 border-t border-line pt-3"><div className="flex items-center justify-between"><h3 className="font-semibold text-ink">Attendance report</h3><button type="button" onClick={()=>{if(selectedOrg)void getAttendanceReport(selectedOrg,new Date(Date.now()-30*86400000).toISOString().slice(0,10),new Date().toISOString().slice(0,10)).then(setAttendanceRows).catch(e=>setAccountMessage(e instanceof Error?e.message:"Report unavailable."));}} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Last 30 days</button></div><p className="mt-2 text-xs text-mute">{attendanceRows.length} records · {new Set(attendanceRows.map(x=>x.attendance_day)).size} attendance days</p>{attendanceRows.slice(0,10).map((r,i)=><div key={i} className="flex justify-between border-b border-line py-1 text-xs text-ink"><span>{r.attendance_day}</span><span>{employees.find(e=>e.id===r.employee_id)?.full_name||"Staff"} · {r.method}</span></div>)}<button type="button" disabled={!attendanceRows.length} onClick={()=>{const csv=["Date,Employee,Method",...attendanceRows.map(r=>[r.attendance_day,employees.find(e=>e.id===r.employee_id)?.full_name||r.employee_id,r.method].join(","))].join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="attendance-report.csv";a.click();URL.revokeObjectURL(a.href);}} className="mt-2 rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink disabled:opacity-40">Export CSV</button></div>      </section> : null}
 
       {protectedCodeId ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center gap-2"><LockKeyhole className="size-5 text-accent"/><h2 className="font-semibold text-ink">Protected message</h2></div>
@@ -340,6 +347,7 @@ function Home() {
         {scanResult ? <div className="mt-3 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-accent">{scanLabel || "Notice"}</p><p className="mt-1 whitespace-pre-wrap break-words text-ink">{scanResult}</p></div> : null}
       </section> : null}
 
+      <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR</h2><p className="mt-1 text-xs text-mute">Upload a small brand logo to place it in the centre of your QR code.</p><input className="mt-3 block w-full text-sm text-ink" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024){setAccountMessage("Logo must be 2MB or smaller.");return;}const reader=new FileReader();reader.onload=()=>setLogoDataUrl(String(reader.result));reader.readAsDataURL(file);}}/>{logoDataUrl?<div className="mt-2 flex items-center gap-3"><img src={logoDataUrl} alt="Logo preview" className="size-14 rounded-lg bg-white object-contain p-1"/><button type="button" onClick={()=>setLogoDataUrl(null)} className="text-sm font-semibold text-accent">Remove</button></div>:null}</section>
       <section className="mt-5 rounded-2xl bg-card p-4 shadow-card">
         <label htmlFor="msg" className="block font-semibold text-ink">
           Your message
@@ -493,6 +501,9 @@ function Home() {
         </details>
       </section>
 
+
+      {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><div className="flex items-center justify-between"><h2 className="font-semibold text-ink">Analytics · 30 days</h2><button type="button" onClick={()=>void getAnalytics(30).then(setAnalytics).catch(e=>setAccountMessage(e instanceof Error?e.message:"Analytics unavailable."))} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Refresh</button></div><div className="mt-3 grid grid-cols-3 gap-2">{["created","download","share"].map(k=><div key={k} className="rounded-lg bg-paper p-3"><p className="text-lg font-bold text-ink">{analytics.filter(x=>x.event_type===k).length}</p><p className="text-xs capitalize text-mute">{k}</p></div>)}</div></section>:null}
+      {session?.user.app_metadata?.role==="admin" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Administrator · Payment review</h2><p className="mt-1 text-xs text-mute">{adminMessage}</p>{adminPayments.map(p=><div key={p.id} className="mt-3 rounded-xl bg-paper p-3"><p className="font-semibold text-ink">{p.plan.toUpperCase()} · ₦{Number(p.amount).toLocaleString("en-NG")}</p><p className="text-xs text-mute">{p.billing_period} · {p.payment_reference}</p><div className="mt-2 flex gap-2"><button type="button" onClick={()=>void adminReviewPayment(p.id,"approved").then(()=>setAdminPayments(rows=>rows.filter(x=>x.id!==p.id))).catch(e=>setAdminMessage(e instanceof Error?e.message:"Approval failed."))} className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-on-accent">Approve</button><button type="button" onClick={()=>void adminReviewPayment(p.id,"rejected").then(()=>setAdminPayments(rows=>rows.filter(x=>x.id!==p.id))).catch(e=>setAdminMessage(e instanceof Error?e.message:"Rejection failed."))} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Reject</button></div></div>)}{!adminPayments.length?<p className="mt-2 text-sm text-mute">No pending payment requests.</p>:null}</section>:null}
       {upgradeFeature ? <UpgradeNotice feature={upgradeFeature} onClose={() => setUpgradeFeature(null)} /> : null}
       <InstallCard />
     </main>
