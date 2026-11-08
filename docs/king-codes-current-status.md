@@ -7,7 +7,7 @@ Updated: 8 November 2026.
 - GitHub: `beaconhillacademy123/king-codes`, default branch `main`.
 - Dedicated Supabase project: `dbbwrdtzyzgdpwwzltqz`, separate from Beacon Hill Academy.
 - Vercel production, preview and development variables point to the dedicated King Codes Supabase project and gateway. No old Beacon Hill fallback is allowed.
-- Production deployment for commit `e76193fce40d3c5b507ca06534b18a1a03b22170` is READY. Production route returned HTTP 200.
+- App changes in commit `e76193fce40d3c5b507ca06534b18a1a03b22170` are live. Latest production deployment including the migration-source updates (`15e799f03a239ddf860ff68dbe9c289e33ead520`) is READY. Production route and protected-code route both returned HTTP 200.
 
 ## Database and security
 - Ten application tables exist; RLS and FORCE RLS are enabled on all ten.
@@ -15,7 +15,7 @@ Updated: 8 November 2026.
 - Attendance report view uses `security_invoker=true` and SELECT-only access for authenticated users.
 - The duplicate payment-request UPDATE trigger that reset approvals to pending has been removed. Payment validation remains on INSERT.
 - Subscription gates now reject missing expiry dates and expired subscriptions.
-- Missing foreign-key indexes have been added.
+- Missing foreign-key indexes have been added. Employee creation is serialized per organisation so concurrent requests cannot exceed the 50-active-staff cap.
 - Supabase security advisor reports only two informational no-policy findings for the intentionally server-only PIN-attempt and billing-config tables. Performance advisor reports unused indexes while the new database is still empty; the foreign-key index findings are resolved.
 
 ## PIN and gateway
