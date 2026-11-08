@@ -19,12 +19,19 @@ Updated: 8 November 2026.
 - Supabase security advisor reports only two informational no-policy findings for the intentionally server-only PIN-attempt and billing-config tables. Performance advisor reports unused indexes while the new database is still empty; the foreign-key index findings are resolved.
 
 ## PIN and gateway
-- Edge Function `king-codes-gateway` version 3 is ACTIVE.
+- Edge Function `king-codes-gateway` version 8 is ACTIVE. It supports email OTP signup, protected-code operations, billing/admin review, dynamic QR creation, destination updates, and public scan resolution.
 - PINs use per-PIN salts and PBKDF2-SHA256 (150,000 iterations).
 - Eight failed attempts per code/IP pair in a rolling 15-minute window are allowed; the next attempt is blocked. The database function serializes concurrent attempts with an advisory lock.
 - The database lockout function was tested: attempts 1–8 passed and attempt 9 was blocked. Test rows were removed.
 - The gateway trusts only the edge proxy IP header for rate-limit identity; it does not trust a client-provided X-Forwarded-For value.
 - Successful protected-code unlocks are recorded in owner analytics.
+
+## Dynamic QR and scan tracking
+- `king_codes_dynamic_links` is deployed to the dedicated King Codes database with owner-only RLS and FORCE RLS.
+- Dynamic links use opaque random slugs; public resolution increments scan counts atomically and enforces active status, expiry and maximum-scan limits.
+- Dynamic QR creation and destination editing are Pro/Business-gated server-side. Scans are recorded in analytics events.
+- Production UI includes create, expiry/max-scan options, link list, scan counts, destination editing and QR reload.
+- End-to-end dynamic QR creation, scan, edit and expiry/limit checks remain to be tested with an eligible Pro/Business or administrator account.
 
 ## Plans and payments
 - Pro: ₦2,500 monthly / ₦25,000 yearly.
@@ -34,6 +41,7 @@ Updated: 8 November 2026.
 - No payment collection or transfers are open. Do not enable payments until the admin account, payment workflow and full end-to-end review have been verified.
 
 ## App and release
+- Dynamic QR/scan-tracking release commit `0055d04a8e52f93299be3af1970aa61b4fde2b0b` is READY in production.
 - Production app has logo-centred QR controls, PIN-protected QR, plan pricing, Business attendance, attendance reports/export, analytics, and admin payment review UI.
 - Paid feature controls are gated in the app and the database enforces paid-plan requirements.
 - Latest production build completed successfully. Build output contains a third-party TanStack module-level `use client` warning; it did not fail the build.
