@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, getAnalytics, getAttendanceReport, getBillingConfig, getSession, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, signIn, signOut, signUp, type KCBillingConfig, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, signIn, signOut, signUp, type KCBillingConfig, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -142,6 +142,7 @@ function Home() {
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "yearly">("monthly");
   const [billingMessage, setBillingMessage] = useState("");
   const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
+  const [activePlan, setActivePlan] = useState("free");
   const [analytics, setAnalytics] = useState<{event_type:string;occurred_at:string}[]>([]);
   const [attendanceRows, setAttendanceRows] = useState<{attendance_day:string;employee_id:string;method:string}[]>([]);
   const [adminPayments, setAdminPayments] = useState<KCPaymentRequest[]>([]);
@@ -214,6 +215,7 @@ function Home() {
   const name = fileName(mode);
 
   useEffect(() => {
+    if (session) void getSubscription().then(s=>setActivePlan(s.plan==="free"?"free":s.status==="active"?"business":"free")).catch(()=>setActivePlan("free"));
     if (session?.user.app_metadata?.role === "admin") void adminListPayments().then(setAdminPayments).catch(e => setAdminMessage(e instanceof Error ? e.message : "Admin access unavailable."));
     if (!session) { setSavedCodes([]); setOrganisations([]); setEmployees([]); setSelectedOrg(""); return; }
     void listCodes().then(setSavedCodes).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load saved codes."));
@@ -243,7 +245,7 @@ function Home() {
     try {
       const saved = await saveCode(saveLabel.trim() || "My code", mode, message);
       setSavedCodes((items) => [saved, ...items]);
-      setAccountMessage("Code saved to your account.");
+      setAccountMessage("Code saved to your account.");\n      void logAnalytics("created", saved.id);
     } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not save this code."); }
     finally { setSaving(false); }
   }
@@ -268,7 +270,7 @@ function Home() {
     setSaving(true); setAccountMessage("");
     try {
       const saved = await createProtectedCode(saveLabel.trim() || "Protected code", message, pinValue);
-      const link = `${window.location.origin}/?protected=${saved.id}`;
+      const link = `${window.location.origin}/s/${saved.id}`;
       setMessage(link); setMode("qr"); setAccountMessage("Protected QR created. Download the QR code and share it with the PIN separately."); setPinValue("");
     } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not create protected code."); }
     finally { setSaving(false); }
@@ -286,7 +288,7 @@ function Home() {
     if (!dataUrl) return;
     setStatus("");
     try {
-      await shareCode(dataUrl, name);
+      await shareCode(dataUrl, name);\n      void logAnalytics("share");
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
       downloadCode(dataUrl, name);
@@ -347,7 +349,7 @@ function Home() {
         {scanResult ? <div className="mt-3 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-accent">{scanLabel || "Notice"}</p><p className="mt-1 whitespace-pre-wrap break-words text-ink">{scanResult}</p></div> : null}
       </section> : null}
 
-      <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR</h2><p className="mt-1 text-xs text-mute">Upload a small brand logo to place it in the centre of your QR code.</p><input className="mt-3 block w-full text-sm text-ink" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024){setAccountMessage("Logo must be 2MB or smaller.");return;}const reader=new FileReader();reader.onload=()=>setLogoDataUrl(String(reader.result));reader.readAsDataURL(file);}}/>{logoDataUrl?<div className="mt-2 flex items-center gap-3"><img src={logoDataUrl} alt="Logo preview" className="size-14 rounded-lg bg-white object-contain p-1"/><button type="button" onClick={()=>setLogoDataUrl(null)} className="text-sm font-semibold text-accent">Remove</button></div>:null}</section>
+      {activePlan !== "free" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR</h2><p className="mt-1 text-xs text-mute">Upload a small brand logo to place it in the centre of your QR code.</p><input className="mt-3 block w-full text-sm text-ink" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024){setAccountMessage("Logo must be 2MB or smaller.");return;}const reader=new FileReader();reader.onload=()=>setLogoDataUrl(String(reader.result));reader.readAsDataURL(file);}}/>{logoDataUrl?<div className="mt-2 flex items-center gap-3"><img src={logoDataUrl} alt="Logo preview" className="size-14 rounded-lg bg-white object-contain p-1"/><button type="button" onClick={()=>setLogoDataUrl(null)} className="text-sm font-semibold text-accent">Remove</button></div>:null}</section>
       <section className="mt-5 rounded-2xl bg-card p-4 shadow-card">
         <label htmlFor="msg" className="block font-semibold text-ink">
           Your message
