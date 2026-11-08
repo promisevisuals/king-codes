@@ -3,7 +3,7 @@ const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefine
 const GATEWAY = (import.meta.env.VITE_KING_CODES_GATEWAY as string | undefined) || "https://snxehcpichoskvdtuveh.supabase.co/functions/v1/king-codes-gateway";
 const SESSION_KEY = "king-codes-session-v1";
 
-export type KCUser = { id: string; email?: string; user_metadata?: { full_name?: string } };
+export type KCUser = { id: string; email?: string; app_metadata?: { role?: string }; user_metadata?: { full_name?: string } };
 export type KCSession = { access_token: string; refresh_token: string; expires_at?: number; user: KCUser };
 export type SavedCode = { id: string; label: string; code_type: string; payload: string; created_at: string };
 
@@ -121,3 +121,24 @@ export async function getBillingConfig(): Promise<KCBillingConfig> {
 export async function submitPayment(plan: "pro" | "business", billingPeriod:"monthly"|"yearly", amount: number, reference: string) {
   return await rest("king_codes_payment_requests?select=id,plan,billing_period,amount,payment_reference,status,created_at", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ plan, billing_period:billingPeriod, amount, payment_reference: reference.trim() }) });
 }
+
+export type KCPaymentRequest = {id:string;user_id:string;plan:"pro"|"business";billing_period:"monthly"|"yearly";amount:number;payment_reference:string;status:string;created_at:string};
+export async function logAnalytics(event_type:"created"|"scan"|"download"|"print"|"share"|"unlock", code_id?:string|null, metadata:Record<string,unknown>={}) {
+ const session=getSession(); if(!session)return;
+ await rest("king_codes_analytics_events",{method:"POST",body:JSON.stringify({owner_id:session.user.id,code_id:code_id||null,event_type,metadata})});
+}
+export async function getAnalytics(days=30) {
+ const since=new Date(Date.now()-days*86400000).toISOString();
+ return await rest(`king_codes_analytics_events?select=id,event_type,occurred_at,code_id&occurred_at=gte.${encodeURIComponent(since)}&order=occurred_at.desc&limit=1000`) as {id:string;event_type:string;occurred_at:string;code_id:string|null}[];
+}
+export async function getAttendanceReport(organisationId:string,from:string,to:string) {
+ return await rest(`king_codes_attendance?select=attendance_day,employee_id,method,check_in&organisation_id=eq.${encodeURIComponent(organisationId)}&attendance_day=gte.${from}&attendance_day=lte.${to}&order=attendance_day.desc`) as {attendance_day:string;employee_id:string;method:string;check_in:string}[];
+}
+async function adminGateway(action:string,extra:Record<string,unknown>={}) {
+ const session=getSession(); if(!session)throw new Error("Sign in first.");
+ const {key}=config();
+ const response=await fetch(GATEWAY,{method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:`Bearer ${session.access_token}`},body:JSON.stringify({action,...extra})});
+ const data=await response.json(); if(!response.ok)throw new Error(data.error||"Administrator request failed."); return data;
+}
+export async function adminListPayments() { return (await adminGateway("admin-list-payments")).requests as KCPaymentRequest[]; }
+export async function adminReviewPayment(id:string,decision:"approved"|"rejected") { return await adminGateway("admin-review-payment",{id,decision}); }
