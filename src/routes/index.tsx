@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, createOrganisation, createProtectedCode, getBillingConfig, getSession, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, submitPayment, signIn, signOut, signUp, type KCBillingConfig, type KCEmployee, type KCOrganisation, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, createOrganisation, createProtectedCode, getBillingConfig, getSession, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, signIn, signOut, signUp, type KCBillingConfig, type KCEmployee, type KCOrganisation, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -141,9 +141,6 @@ function Home() {
   const [billingConfig, setBillingConfig] = useState<KCBillingConfig | null>(null);
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "yearly">("monthly");
   const [billingMessage, setBillingMessage] = useState("");
-  const [paymentPlan, setPaymentPlan] = useState<"pro" | "business">("pro");
-  const [paymentAmount, setPaymentAmount] = useState("");
-  const [paymentReference, setPaymentReference] = useState("");
 
   useEffect(() => {
     const draft = readDraft();
