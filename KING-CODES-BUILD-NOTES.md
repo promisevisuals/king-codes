@@ -1,41 +1,47 @@
-# King Codes — build handoff
+# King Codes — current build and security handoff
 
-## What changed in this first build pass
-- Rebranded the existing generator UI and document metadata to **King Codes**.
-- Updated the app favicon to a clean abstract QR/crown mark; no baby-face artwork is used in the interface.
-- Preserved the existing free QR/barcode generation, local draft, download, share, print and install guidance.
-- Added a Pro/Business feature preview with locked-feature messaging and a clear notice that payments and account activation are not connected in this preview.
+## Accepted source baseline
+- Repository: `beaconhillacademy123/king-codes`
+- Application source baseline: production deployment built from commit `9252cddb014145358a677adb474c8fd5725437b2` (`Improve logo preview and plan status display`).
+- Production URL: https://king-codes.vercel.app
+- Keep this fuller application baseline. Do not replace it with the thinner earlier package.
+- The tenant-isolation migration was added afterwards as a database-only source change; it does not intentionally change the UI.
 
-## Important: not production-connected yet
-This source snapshot does not yet have a dedicated King Codes backend, authentication, payment verification, or staff attendance persistence. The premium panel is a UI preview only. Do not collect payments or promise premium activation from this build yet.
+## Product features in this baseline
+- Free QR and barcode creation, saved codes, logo upload/preview, PIN-protected code flow.
+- Business organisations, employees and attendance entry/reporting.
+- Admin payment request review screen.
+- Pro and Business plan pricing is configured in the database.
+- Payment activation remains disabled. Do not publish bank details, invite transfers, approve live payments, or represent subscriptions as purchasable until the security and deployment checklist below is complete.
 
-## Access and integration findings
-- GitHub connection lists five accessible repositories, but **no `kingqr` / King Codes repository**. There is therefore no confirmed source repository to commit this work into.
-- Vercel has a project named `kingqr` and the connector can inspect it. It currently has **zero environment variables**, and the project details do not establish a connected source repository.
-- The only connected Supabase project is named `Beacon Hill Academy` and contains live school admissions, student, result, payment and attendance records. **It must not be reused for King Codes.**
-- A separate Supabase project is required for King Codes. The only Supabase organization currently visible is `Beacon Hill Academy` (Free plan). Project creation requires the user's confirmation of the target organization and any quoted cost.
+## Database security — explicit tenant isolation
+- Migration `supabase/migrations/20261108180000_harden_king_codes_access.sql` restricts table privileges, protects billing/PIN-attempt tables, makes the attendance report security-invoker, and revokes client execution of King Codes helper functions.
+- Migration `supabase/migrations/20261109090000_king_codes_tenant_isolation.sql` now explicitly defines row-level policies:
+  - Profiles and saved codes: `user_id = auth.uid()`.
+  - Organisations: `owner_id = auth.uid()`.
+  - Employees and attendance: organisation must belong to `auth.uid()`.
+  - Payment requests and subscriptions: user-owned rows only; client cannot update subscriptions.
+  - Analytics: owner-only; inserted code references must also belong to that owner.
+  - UPDATE policies use both `USING` and `WITH CHECK`, preventing ownership reassignment.
+- These policies were applied to the currently connected Supabase project on 2026-11-09. **That project is still shared with Beacon Hill Academy.** Do not mistake table prefixes or RLS for a separate Supabase project. A dedicated King Codes project is still required before launch.
 
-## Recommended production architecture
-- Supabase Auth for individual and organisation accounts.
-- Dedicated King Codes Supabase project with RLS on every exposed table.
-- Server-side PIN verification and short-lived access tokens; never put protected message contents or PINs in a publicly readable QR payload.
-- Payment requests table + admin-only approval workflow initially; Paystack verification can follow.
-- Organisation-scoped employee, shift, location, attendance event and audit tables.
-- Dynamic QR check-in for phone users; printed staff ID QR/barcodes scanned at a reception computer for basic-phone users.
+## Cross-account isolation verification — 2026-11-09
+A temporary test code row was inserted for Account A, then queried under two separate authenticated JWT subject claims:
+- Account B read count: **0** (the other account's row was not visible).
+- Account A read count: **1** (the owner could read its own row).
+- The temporary fixture was deleted after the test.
+This is a successful database-level RLS test for `king_codes_codes`. It is not a complete end-to-end browser test, and it does not by itself verify every business table or Edge Function.
 
-## Visual identity
-The generated brand mockups are concepts only, not production artwork. Current app uses a simple vector favicon as a temporary mark. Confirm the final logo direction before creating a full icon set, splash screen, social assets or PWA icons.
+## Still required before accepting money
+1. Create and migrate a dedicated King Codes Supabase project; move Vercel environment variables and Edge Functions to it. Do not touch Beacon Hill tables.
+2. Run two-account isolation tests for organisations, employees, attendance, analytics and payment requests, including cross-organisation insert/update attempts.
+3. Verify the deployed PIN endpoint's eight-attempt lockout and rate-limit behavior against the actual deployed Edge Function source. Keep PIN-attempt storage server-only.
+4. Verify admin approval and rejection with a non-admin account (must be denied) and the admin account (allowed); verify payment activation is still false.
+5. Run a clean dependency install, full typecheck, tests and production build; inspect the resulting Vercel deployment and smoke-test the live application.
+6. Keep payment instructions and bank-transfer submission disabled until all checks pass.
 
-## Verification status
-- TypeScript/JSX syntax transpilation: passed for the edited route files.
-- Existing script tests: 189 passed, 8 failed. All 8 failures are in the starter PWA metadata injection tests (`scripts/grok-pwa-plugin.test.mjs`); they assert that dynamic page titles override the baked app title. I did not modify the protected platform plugin to silence these failures.
-- TypeScript/JSX syntax transpilation: passed for the edited route files.
-- Full typecheck/build: not completed because dependency installation timed out; required local packages (`vite`, `@types/node`, etc.) were not available.
-- Production deployment: not performed.
-
-## Build continuation (2026-11-08)
-- Confirmed the supplied workspace is the source for the King Codes starter and that the existing `kingqr` Vercel project is accessible.
-- Confirmed the existing Vercel project has SSO protection enabled for deployment URLs except custom domains; do not treat the deployment URL as publicly accessible without checking that access path.
-- Confirmed the only visible Supabase organisation is Beacon Hill Academy and a new project quote is $0/month at the time checked. Supabase requires the user to explicitly select the organisation before project creation. No project was created.
-- Added `docs/king-codes-backend-plan.md` to define the separate account, subscription, code-security, business attendance and payment-approval architecture before database implementation.
-- Local dependency installation timed out, so a full typecheck/build has not yet been verified. Do not claim production readiness.
+## Build/deployment status
+- Vercel deployment for commit `9252cddb014145358a677adb474c8fd5725437b2` was confirmed `READY` on production.
+- The later database-only migration commit must receive its own Vercel deployment check; do not infer that check from the earlier deployment.
+- The earlier handoff statements claiming no authentication, no attendance persistence, or no admin review screen are stale and do not describe this fuller source baseline.
+- Do not claim launch readiness until the dedicated database, PIN verification, complete cross-account tests, and full build checks are finished.
