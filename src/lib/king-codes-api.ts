@@ -1,6 +1,6 @@
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-const GATEWAY = (import.meta.env.VITE_KING_CODES_GATEWAY as string | undefined) || "https://snxehcpichoskvdtuveh.supabase.co/functions/v1/king-codes-gateway";
+const GATEWAY = import.meta.env.VITE_KING_CODES_GATEWAY as string | undefined;
 const SESSION_KEY = "king-codes-session-v1";
 
 export type KCUser = { id: string; email?: string; app_metadata?: { role?: string }; user_metadata?: { full_name?: string } };
@@ -8,7 +8,7 @@ export type KCSession = { access_token: string; refresh_token: string; expires_a
 export type SavedCode = { id: string; label: string; code_type: string; payload: string; created_at: string };
 
 function config() {
-  if (!SUPABASE_URL || !SUPABASE_KEY) throw new Error("King Codes account services are not configured yet.");
+  if (!SUPABASE_URL || !SUPABASE_KEY) throw new Error("King Codes account services are not configured. Set the dedicated King Codes Supabase URL and anon key.");
   return { url: SUPABASE_URL.replace(/\/$/, ""), key: SUPABASE_KEY };
 }
 export function getSession(): KCSession | null {
@@ -77,7 +77,7 @@ export async function listCodes() {
 export async function createProtectedCode(label: string, payload: string, pin: string) {
   const session = getSession();
   if (!session) throw new Error("Sign in to create a protected code.");
-  if (!GATEWAY) throw new Error("Protected-code service is not configured.");
+  if (!GATEWAY) throw new Error("King Codes PIN service is not configured. Set VITE_KING_CODES_GATEWAY; no fallback database is used.");
   const response = await fetch(GATEWAY, { method: "POST", headers: { "Content-Type": "application/json", apikey: config().key, Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify({ action: "create-protected", label, payload, pin }) });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Could not create protected code.");
@@ -112,7 +112,8 @@ export async function markAttendance(organisationId: string, employeeId: string,
 }
 export type KCBillingConfig = { pro_monthly_ngn:number; pro_yearly_ngn:number; business_monthly_ngn:number; business_yearly_ngn:number; business_employee_limit:number; grace_period_days:number; monthly_days:number; yearly_days:number; payment_enabled:boolean; bank_name:string|null; account_name:string|null; account_number:string|null };
 export async function getBillingConfig(): Promise<KCBillingConfig> {
-  const {url,key}=config();
+  if (!GATEWAY) throw new Error("King Codes billing service is not configured. Set VITE_KING_CODES_GATEWAY; no fallback database is used.");
+  const {key}=config();
   const response=await fetch(GATEWAY,{method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:`Bearer ${key}`},body:JSON.stringify({action:"billing-config"})});
   const data=await response.json();
   if(!response.ok) throw new Error(data.error||"Could not load King Codes pricing.");
