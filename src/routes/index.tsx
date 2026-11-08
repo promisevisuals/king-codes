@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, createOrganisation, createProtectedCode, getSession, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, submitPayment, signIn, signOut, signUp, type KCEmployee, type KCOrganisation, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, createOrganisation, createProtectedCode, getBillingConfig, getSession, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, submitPayment, signIn, signOut, signUp, type KCBillingConfig, type KCEmployee, type KCOrganisation, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -138,6 +138,9 @@ function Home() {
   const [employeeName, setEmployeeName] = useState("");
   const [employeeCode, setEmployeeCode] = useState("");
   const [employeePhone, setEmployeePhone] = useState("");
+  const [billingConfig, setBillingConfig] = useState<KCBillingConfig | null>(null);
+  const [billingPeriod, setBillingPeriod] = useState<"monthly" | "yearly">("monthly");
+  const [billingMessage, setBillingMessage] = useState("");
   const [paymentPlan, setPaymentPlan] = useState<"pro" | "business">("pro");
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
@@ -151,6 +154,7 @@ function Home() {
     }
     setCanShare(typeof navigator.share === "function");
     setSession(getSession());
+    void getBillingConfig().then(setBillingConfig).catch((error) => setBillingMessage(error instanceof Error ? error.message : "Pricing is temporarily unavailable."));
     const protectedId = new URLSearchParams(window.location.search).get("protected");
     if (protectedId) setProtectedCodeId(protectedId);
     setReady(true);
@@ -479,15 +483,16 @@ function Home() {
           Explore Pro & Business <ArrowRight className="size-4" />
         </button>
         <details className="mt-4 rounded-xl border border-line p-3">
-          <summary className="cursor-pointer list-none font-semibold text-ink">Request Pro or Business activation</summary>
-          <p className="mt-2 text-xs text-mute">Official prices and payment instructions will be shown here once configured. Do not transfer money using unofficial details.</p>
-          {session ? <>
-            <label className="mt-3 block text-sm font-medium text-ink">Choose a plan</label>
-            <select value={paymentPlan} onChange={(e) => setPaymentPlan(e.target.value as "pro" | "business")} className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink"><option value="pro">Pro plan</option><option value="business">Business plan</option></select>
-            <input inputMode="decimal" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} placeholder="Amount paid (NGN)" className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink" />
-            <input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="Bank transfer reference" className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink" />
-            <button type="button" disabled={saving || !paymentReference.trim() || Number(paymentAmount) <= 0} onClick={() => { setSaving(true); void submitPayment(paymentPlan, Number(paymentAmount), paymentReference).then(() => { setPaymentReference(""); setAccountMessage("Payment reference submitted for review."); }).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not submit payment reference.")).finally(() => setSaving(false)); }} className="mt-2 min-h-10 w-full rounded-lg bg-paper font-semibold text-ink disabled:opacity-40">Submit payment reference</button>
-          </> : <p className="mt-2 text-sm text-mute">Sign in to submit a payment reference.</p>}
+          <summary className="cursor-pointer list-none font-semibold text-ink">Plans, prices and activation</summary>
+          {billingConfig ? <>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <div className="rounded-lg bg-paper p-3"><p className="text-xs font-bold text-accent">PRO</p><p className="mt-1 text-lg font-bold text-ink">₦{(billingPeriod === "monthly" ? billingConfig.pro_monthly_ngn : billingConfig.pro_yearly_ngn).toLocaleString("en-NG")}</p><p className="text-xs text-mute">{billingPeriod === "monthly" ? "30 days" : "365 days"}</p></div>
+              <div className="rounded-lg bg-paper p-3"><p className="text-xs font-bold text-accent">BUSINESS</p><p className="mt-1 text-lg font-bold text-ink">₦{(billingPeriod === "monthly" ? billingConfig.business_monthly_ngn : billingConfig.business_yearly_ngn).toLocaleString("en-NG")}</p><p className="text-xs text-mute">{billingPeriod === "monthly" ? "30 days" : "365 days"} · Up to {billingConfig.business_employee_limit} staff</p></div>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2"><ModeButton pressed={billingPeriod === "monthly"} onClick={() => setBillingPeriod("monthly")}>Monthly</ModeButton><ModeButton pressed={billingPeriod === "yearly"} onClick={() => setBillingPeriod("yearly")}>Yearly</ModeButton></div>
+            {billingConfig.payment_enabled ? <p className="mt-3 text-sm text-mute">Payment configuration is being finalised.</p> : <p className="mt-3 rounded-lg border border-line p-3 text-sm text-mute">Payments are not open yet. We are verifying the official payment account and checking all plan features before accepting transfers. Please do not send money yet.</p>}
+            <p className="mt-2 text-xs text-mute">After payment verification, subscriptions run for 30 or 365 days. A 3-day grace period applies after expiry.</p>
+          </> : <p className="mt-2 text-sm text-mute">{billingMessage || "Loading approved plan prices…"}</p>}
         </details>
       </section>
 
