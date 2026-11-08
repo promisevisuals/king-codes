@@ -1,0 +1,643 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
+import { addEmployee, createOrganisation, createProtectedCode, getSession, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, submitPayment, signIn, signOut, signUp, type KCEmployee, type KCOrganisation, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+
+export const Route = createFileRoute("/")({ component: Home });
+
+const DRAFT_KEY = "king-codes-draft";
+const INSTALL_KEY = "king-codes-install";
+
+type Mode = "qr" | "barcode";
+
+type Draft = {
+  message: string;
+  mode: Mode;
+  showText: boolean;
+};
+
+function readDraft(): Draft | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Draft>;
+    return {
+      message: typeof parsed.message === "string" ? parsed.message : "",
+      mode: parsed.mode === "barcode" ? "barcode" : "qr",
+      showText: parsed.showText === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function fileName(mode: Mode): string {
+  return mode === "qr" ? "message-qr.png" : "message-barcode.png";
+}
+
+function downloadCode(dataUrl: string, name: string) {
+  const link = document.createElement("a");
+  link.href = dataUrl;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+async function shareCode(dataUrl: string, name: string) {
+  const blob = await (await fetch(dataUrl)).blob();
+  const file = new File([blob], name, { type: "image/png" });
+  if (navigator.canShare?.({ files: [file] })) {
+    await navigator.share({ files: [file], title: "King Codes" });
+    return;
+  }
+  throw new Error("share-unavailable");
+}
+
+function printCode(dataUrl: string) {
+  const frame = document.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.title = "Print message code";
+  frame.style.cssText = "position:fixed;width:0;height:0;border:0;right:0;bottom:0";
+  document.body.appendChild(frame);
+  const doc = frame.contentDocument;
+  const win = frame.contentWindow;
+  if (!doc || !win) {
+    frame.remove();
+    return;
+  }
+  doc.open();
+  doc.write(
+    `<!doctype html><html><head><title>King Codes</title><style>html,body{margin:0;height:100%}body{display:flex;align-items:center;justify-content:center}img{width:320px;height:auto}</style></head><body><img alt="Message code" src="${dataUrl}"></body></html>`,
+  );
+  doc.close();
+  const image = doc.querySelector("img");
+  const go = () => {
+    win.focus();
+    win.print();
+    window.setTimeout(() => frame.remove(), 1500);
+  };
+  if (image?.complete) go();
+  else image?.addEventListener("load", go);
+}
+
+function installSteps(): string {
+  const ua = navigator.userAgent || "";
+  const isIOS =
+    /iPhone|iPad|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isIOS) {
+    return "In Safari: tap the Share icon (the square with an arrow), scroll down, tap Add to Home Screen, then tap Add.";
+  }
+  if (/Android/.test(ua)) {
+    return "In Chrome: tap the three dots at the top right, tap Add to Home screen, then tap Add.";
+  }
+  return "In Chrome or Edge: open the menu at the top right, then choose Install page or Add to Home screen.";
+}
+
+function isInstalled(): boolean {
+  try {
+    const standalone = window.matchMedia("(display-mode: standalone)").matches;
+    const ios = (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    return standalone || ios;
+  } catch {
+    return false;
+  }
+}
+
+function Home() {
+  const [message, setMessage] = useState("");
+  const [mode, setMode] = useState<Mode>("qr");
+  const [showText, setShowText] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [dataUrl, setDataUrl] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const [status, setStatus] = useState("");
+  const [canShare, setCanShare] = useState(false);
+  const [upgradeFeature, setUpgradeFeature] = useState<string | null>(null);
+  const [session, setSession] = useState<KCSession | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [accountMode, setAccountMode] = useState<"signin" | "signup">("signin");
+  const [accountName, setAccountName] = useState("");
+  const [accountEmail, setAccountEmail] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
+  const [accountMessage, setAccountMessage] = useState("");
+  const [savedCodes, setSavedCodes] = useState<SavedCode[]>([]);
+  const [saveLabel, setSaveLabel] = useState("My code");
+  const [saving, setSaving] = useState(false);
+  const [pinValue, setPinValue] = useState("");
+  const [protectedCodeId, setProtectedCodeId] = useState("");
+  const [scanPin, setScanPin] = useState("");
+  const [scanResult, setScanResult] = useState("");
+  const [scanLabel, setScanLabel] = useState("");
+  const [organisations, setOrganisations] = useState<KCOrganisation[]>([]);
+  const [selectedOrg, setSelectedOrg] = useState("");
+  const [employees, setEmployees] = useState<KCEmployee[]>([]);
+  const [orgName, setOrgName] = useState("");
+  const [employeeName, setEmployeeName] = useState("");
+  const [employeeCode, setEmployeeCode] = useState("");
+  const [employeePhone, setEmployeePhone] = useState("");
+  const [paymentPlan, setPaymentPlan] = useState<"pro" | "business">("pro");
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentReference, setPaymentReference] = useState("");
+
+  useEffect(() => {
+    const draft = readDraft();
+    if (draft) {
+      setMessage(draft.message);
+      setMode(draft.mode);
+      setShowText(draft.showText);
+    }
+    setCanShare(typeof navigator.share === "function");
+    setSession(getSession());
+    const protectedId = new URLSearchParams(window.location.search).get("protected");
+    if (protectedId) setProtectedCodeId(protectedId);
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ message, mode, showText }));
+    } catch {
+      /* private mode */
+    }
+  }, [message, mode, showText, ready]);
+
+  useEffect(() => {
+    if (!message.trim()) {
+      setDataUrl(null);
+      setNote("");
+      return;
+    }
+    if (mode === "barcode") {
+      const blocked = barcodeBlockReason(message);
+      if (blocked) {
+        setDataUrl(null);
+        setNote(blocked);
+        return;
+      }
+    }
+    let cancel = false;
+    void (async () => {
+      try {
+        const maker = await import("@/lib/make-code");
+        const url =
+          mode === "qr" ? await maker.makeQr(message) : maker.makeBarcode(message, showText);
+        if (!cancel) {
+          setDataUrl(url);
+          setNote("");
+        }
+      } catch (error) {
+        if (cancel) return;
+        setDataUrl(null);
+        setNote(
+          error instanceof Error && error.message
+            ? error.message
+            : "Could not make a code from this text.",
+        );
+      }
+    })();
+    return () => {
+      cancel = true;
+    };
+  }, [message, mode, showText]);
+
+  const count = lengthLabel(message, mode);
+  const name = fileName(mode);
+
+  useEffect(() => {
+    if (!session) { setSavedCodes([]); setOrganisations([]); setEmployees([]); setSelectedOrg(""); return; }
+    void listCodes().then(setSavedCodes).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load saved codes."));
+    void listOrganisations().then((items) => { setOrganisations(items); if (items[0]) setSelectedOrg(items[0].id); }).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load businesses."));
+  }, [session]);
+  useEffect(() => {
+    if (selectedOrg) void listEmployees(selectedOrg).then(setEmployees).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load employees."));
+  }, [selectedOrg]);
+
+  async function handleAccount() {
+    setAccountMessage("");
+    try {
+      if (accountMode === "signup") {
+        const result = await signUp(accountEmail.trim(), accountPassword, accountName.trim());
+        if ("access_token" in result) setSession(result);
+        else setAccountMessage("Check your email to confirm your account, then sign in.");
+      } else {
+        setSession(await signIn(accountEmail.trim(), accountPassword));
+      }
+      setAccountPassword("");
+    } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Account request failed."); }
+  }
+
+  async function handleSaveCode() {
+    if (!session || !message.trim()) return;
+    setSaving(true); setAccountMessage("");
+    try {
+      const saved = await saveCode(saveLabel.trim() || "My code", mode, message);
+      setSavedCodes((items) => [saved, ...items]);
+      setAccountMessage("Code saved to your account.");
+    } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not save this code."); }
+    finally { setSaving(false); }
+  }
+
+  async function handleCreateOrg() {
+    try { const org = await createOrganisation(orgName.trim()); setOrganisations((items) => [org, ...items]); setSelectedOrg(org.id); setOrgName(""); setAccountMessage("Business workspace created."); }
+    catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not create business."); }
+  }
+  async function handleAddEmployee() {
+    if (!selectedOrg) return;
+    try { const employee = await addEmployee(selectedOrg, employeeName.trim(), employeeCode.trim(), employeePhone.trim()); setEmployees((items) => [...items, employee].sort((a,b) => a.full_name.localeCompare(b.full_name))); setEmployeeName(""); setEmployeeCode(""); setEmployeePhone(""); setAccountMessage("Employee added."); }
+    catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not add employee."); }
+  }
+  async function handleAttendance(employeeId: string) {
+    if (!selectedOrg) return;
+    try { await markAttendance(selectedOrg, employeeId, new Date().toLocaleDateString("en-CA"), "manual"); setAccountMessage("Attendance recorded for today."); }
+    catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not record attendance."); }
+  }
+
+  async function handleProtectedCode() {
+    if (!message.trim()) return;
+    setSaving(true); setAccountMessage("");
+    try {
+      const saved = await createProtectedCode(saveLabel.trim() || "Protected code", message, pinValue);
+      const link = `${window.location.origin}/?protected=${saved.id}`;
+      setMessage(link); setMode("qr"); setAccountMessage("Protected QR created. Download the QR code and share it with the PIN separately."); setPinValue("");
+    } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not create protected code."); }
+    finally { setSaving(false); }
+  }
+
+  async function openProtectedCode() {
+    setScanResult("");
+    try {
+      const result = await resolveProtectedCode(protectedCodeId, scanPin);
+      setScanLabel(result.label); setScanResult(result.payload);
+    } catch (error) { setScanResult(error instanceof Error ? error.message : "Could not open this code."); }
+  }
+
+  async function onShare() {
+    if (!dataUrl) return;
+    setStatus("");
+    try {
+      await shareCode(dataUrl, name);
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      downloadCode(dataUrl, name);
+      setStatus("This browser cannot share the picture, so it was downloaded instead.");
+    }
+  }
+
+  return (
+    <main className="page-safe mx-auto w-full max-w-lg px-4">
+      <header>
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-accent">Scan · Share · Connect</p>
+            <h1 className="mt-1 font-display text-4xl text-balance text-ink">King Codes</h1>
+          </div>
+          <span className="rounded-full border border-line bg-card px-3 py-1.5 text-xs font-bold text-accent">FREE PLAN</span>
+        </div>
+        <p className="mt-2 text-pretty text-mute">
+          Create QR codes and barcodes for everyday life, communities and businesses.
+        </p>
+      </header>
+
+      <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-center justify-between gap-3">
+          <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Your workspace</p><p className="mt-1 font-semibold text-ink">{session ? session.user.email : "Save your codes across devices"}</p></div>
+          {session ? <button type="button" onClick={() => { signOut(); setSession(null); setAccountMessage("Signed out."); }} className="rounded-lg bg-paper px-3 py-2 text-sm font-semibold text-ink">Sign out</button> : <button type="button" onClick={() => setAccountOpen((v) => !v)} className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-on-accent">{accountOpen ? "Close" : "Sign in / Join"}</button>}
+        </div>
+        {accountOpen && !session ? <div className="mt-3 space-y-2">
+          <div className="grid grid-cols-2 gap-2"><ModeButton pressed={accountMode === "signin"} onClick={() => setAccountMode("signin")}>Sign in</ModeButton><ModeButton pressed={accountMode === "signup"} onClick={() => setAccountMode("signup")}>Create account</ModeButton></div>
+          {accountMode === "signup" ? <input value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="Full name" className="min-h-11 w-full rounded-xl bg-paper px-3 text-ink" /> : null}
+          <input type="email" value={accountEmail} onChange={(e) => setAccountEmail(e.target.value)} placeholder="Email address" className="min-h-11 w-full rounded-xl bg-paper px-3 text-ink" />
+          <input type="password" value={accountPassword} onChange={(e) => setAccountPassword(e.target.value)} placeholder="Password (at least 6 characters)" className="min-h-11 w-full rounded-xl bg-paper px-3 text-ink" />
+          <button type="button" onClick={() => void handleAccount()} className="min-h-11 w-full rounded-xl bg-accent font-semibold text-on-accent">{accountMode === "signin" ? "Sign in" : "Create free account"}</button>
+        </div> : null}
+        {session ? <div className="mt-3 space-y-2">
+          <div className="flex gap-2"><input value={saveLabel} onChange={(e) => setSaveLabel(e.target.value)} placeholder="Code name" className="min-h-10 min-w-0 flex-1 rounded-lg bg-paper px-3 text-sm text-ink" /><button type="button" disabled={!message.trim() || saving} onClick={() => void handleSaveCode()} className="rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">Save code</button></div>
+          <p className="text-xs font-semibold text-mute">SAVED CODES · {savedCodes.length}</p>
+          {savedCodes.slice(0, 5).map((code) => <button key={code.id} type="button" onClick={() => { setMessage(code.code_type === "protected" ? `${window.location.origin}/?protected=${code.id}` : code.payload); setMode(code.code_type === "barcode" ? "barcode" : "qr"); }} className="flex w-full items-center justify-between rounded-lg bg-paper px-3 py-2 text-left text-sm text-ink"><span className="truncate">{code.label}</span><span className="text-xs text-mute">{code.code_type}</span></button>)}
+        </div> : null}
+        <div className="mt-4 rounded-xl border border-line p-3">
+          <p className="font-semibold text-ink">Upgrade request</p>
+          <p className="mt-1 text-xs text-mute">After paying through the official King Codes payment channel, submit your transfer reference for manual verification. Premium access is not activated until approved.</p>
+          <select value={paymentPlan} onChange={(e) => setPaymentPlan(e.target.value as "pro" | "business")} className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink"><option value="pro">Pro plan</option><option value="business">Business plan</option></select>
+          <input inputMode="decimal" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} placeholder="Amount paid (NGN)" className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink" />
+          <input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="Bank transfer reference" className="mt-2 min-h-10 w-full rounded-lg bg-paper px-3 text-ink" />
+          <button type="button" disabled={saving || !paymentReference.trim() || Number(paymentAmount) <= 0} onClick={() => { setSaving(true); void submitPayment(paymentPlan, Number(paymentAmount), paymentReference).then(() => { setPaymentReference(""); setAccountMessage("Payment reference submitted for review."); }).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not submit payment reference.")).finally(() => setSaving(false)); }} className="mt-2 min-h-10 w-full rounded-lg bg-paper font-semibold text-ink disabled:opacity-40">Submit payment reference</button>
+        </div>
+        <p className="mt-2 text-sm text-mute" role="status">{accountMessage}</p>
+      </section>
+
+      {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-center gap-2"><Building2 className="size-5 text-accent"/><h2 className="font-display text-xl text-ink">Business attendance</h2></div>
+        <p className="mt-1 text-sm text-mute">Create a workspace, register staff and record daily attendance.</p>
+        {organisations.length ? <select value={selectedOrg} onChange={(e) => setSelectedOrg(e.target.value)} className="mt-3 min-h-11 w-full rounded-lg bg-paper px-3 text-ink">{organisations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select> : null}
+        <div className="mt-3 flex gap-2"><input value={orgName} onChange={(e) => setOrgName(e.target.value)} placeholder="Business / organisation name" className="min-h-10 min-w-0 flex-1 rounded-lg bg-paper px-3 text-sm text-ink"/><button type="button" disabled={!orgName.trim()} onClick={() => void handleCreateOrg()} className="rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">Create</button></div>
+        {selectedOrg ? <><div className="mt-3 grid grid-cols-2 gap-2"><input value={employeeName} onChange={(e) => setEmployeeName(e.target.value)} placeholder="Employee name" className="min-h-10 rounded-lg bg-paper px-3 text-sm text-ink"/><input value={employeeCode} onChange={(e) => setEmployeeCode(e.target.value)} placeholder="Staff ID" className="min-h-10 rounded-lg bg-paper px-3 text-sm text-ink"/></div><div className="mt-2 flex gap-2"><input value={employeePhone} onChange={(e) => setEmployeePhone(e.target.value)} placeholder="Phone (optional)" className="min-h-10 min-w-0 flex-1 rounded-lg bg-paper px-3 text-sm text-ink"/><button type="button" disabled={!employeeName.trim() || !employeeCode.trim()} onClick={() => void handleAddEmployee()} className="rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">Add staff</button></div>
+        <p className="mt-3 text-xs font-bold uppercase tracking-wide text-mute">Staff · {employees.length}</p>{employees.map((employee) => <div key={employee.id} className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-paper px-3 py-2"><div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{employee.full_name}</p><p className="text-xs text-mute">{employee.employee_code}</p></div><button type="button" onClick={() => void handleAttendance(employee.id)} className="shrink-0 rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-on-accent">Mark present</button></div>)}</> : null}
+      </section> : null}
+
+      {protectedCodeId ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-center gap-2"><LockKeyhole className="size-5 text-accent"/><h2 className="font-semibold text-ink">Protected message</h2></div>
+        <p className="mt-1 text-sm text-mute">Enter the PIN shared by the person who created this QR code.</p>
+        <input inputMode="numeric" maxLength={8} value={scanPin} onChange={(e) => setScanPin(e.target.value.replace(/\D/g, "").slice(0, 8))} placeholder="4–8 digit PIN" className="mt-3 min-h-11 w-full rounded-xl bg-paper px-3 text-ink" />
+        <button type="button" disabled={scanPin.length < 4} onClick={() => void openProtectedCode()} className="mt-2 min-h-11 w-full rounded-xl bg-accent font-semibold text-on-accent disabled:opacity-40">Unlock message</button>
+        {scanResult ? <div className="mt-3 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-accent">{scanLabel || "Notice"}</p><p className="mt-1 whitespace-pre-wrap break-words text-ink">{scanResult}</p></div> : null}
+      </section> : null}
+
+      <section className="mt-5 rounded-2xl bg-card p-4 shadow-card">
+        <label htmlFor="msg" className="block font-semibold text-ink">
+          Your message
+        </label>
+        <textarea
+          id="msg"
+          value={message}
+          onChange={(event) => {
+            setStatus("");
+            setMessage(event.target.value);
+          }}
+          placeholder="Type or paste your message here"
+          className="mt-2 min-h-32 w-full resize-y rounded-xl bg-paper px-3 py-2.5 text-base text-ink shadow-card outline-none placeholder:text-mute focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        />
+        <p className="mt-2 text-right text-sm text-mute tabular-nums" id="count">
+          {count}
+        </p>
+      </section>
+
+      <section className="mt-4 rounded-2xl bg-card p-4 shadow-card">
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Code type">
+          <ModeButton pressed={mode === "qr"} onClick={() => setMode("qr")}>
+            QR code
+          </ModeButton>
+          <ModeButton pressed={mode === "barcode"} onClick={() => setMode("barcode")}>
+            Barcode
+          </ModeButton>
+        </div>
+
+        {mode === "barcode" ? (
+          <button
+            type="button"
+            aria-pressed={showText}
+            onClick={() => setShowText((value) => !value)}
+            className="mt-3 flex min-h-11 w-full items-center justify-between gap-3 rounded-xl bg-paper px-3 text-left text-sm font-semibold text-ink"
+          >
+            Show the words under the barcode
+            <span
+              aria-hidden="true"
+              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${showText ? "bg-accent" : "bg-line"}`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 size-5 rounded-full bg-card shadow-card transition-transform ${showText ? "translate-x-5" : ""}`}
+              />
+            </span>
+          </button>
+        ) : null}
+
+        <div className="mt-4 text-center">
+          <p id="note" className="font-semibold text-warn" role="status">
+            {note}
+          </p>
+          {dataUrl ? (
+            <img
+              id="code-img"
+              src={dataUrl}
+              alt={mode === "qr" ? "QR code of your message" : "Barcode of your message"}
+              className="mx-auto mt-3 max-w-full rounded-xl bg-code p-3"
+            />
+          ) : (
+            !note && (
+              <p className="py-10 text-mute">Your code will appear here.</p>
+            )
+          )}
+          {dataUrl ? (
+            <p className="mt-3 text-sm text-mute">
+              If Download opens the picture instead of saving it, press and hold, then Save to
+              Photos.
+            </p>
+          ) : null}
+        </div>
+
+        <div className="mt-4 flex flex-col gap-2">
+          <div className="flex gap-2">
+            <ActionButton
+              disabled={!dataUrl}
+              onClick={() => {
+                if (!dataUrl) return;
+                setStatus("");
+                downloadCode(dataUrl, name);
+              }}
+            >
+              <Download className="size-4" aria-hidden="true" />
+              Download
+            </ActionButton>
+            {canShare ? (
+              <ActionButton disabled={!dataUrl} onClick={() => void onShare()}>
+                <Share2 className="size-4" aria-hidden="true" />
+                Share
+              </ActionButton>
+            ) : null}
+          </div>
+          <ActionButton
+            disabled={!dataUrl}
+            onClick={() => {
+              if (!dataUrl) return;
+              setStatus("");
+              printCode(dataUrl);
+            }}
+          >
+            <Printer className="size-4" aria-hidden="true" />
+            Print
+          </ActionButton>
+        </div>
+        <p className="mt-2 text-sm text-mute" role="status">
+          {status}
+        </p>
+      </section>
+
+
+      <p className="mt-4 text-sm text-pretty text-mute">
+        Use QR codes for long messages. Barcodes only fit short text (up to 40 letters, numbers,
+        or basic symbols). Do not put passwords or private details in a code: anyone who scans it
+        can read it.
+      </p>
+
+      <section className="mt-5 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Unlock more</p>
+            <h2 className="mt-1 font-display text-2xl text-ink">King Codes Pro</h2>
+            <p className="mt-1 text-sm text-mute">More control, stronger privacy and branded codes.</p>
+          </div>
+          <span className="rounded-xl bg-paper p-2 text-accent"><Crown className="size-6" /></span>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <PremiumTile icon={<Sparkles className="size-4" />} title="Logo QR codes" detail="Your logo in the centre" onClick={() => setUpgradeFeature("Logo-branded QR codes")} />
+          <PremiumTile icon={<LockKeyhole className="size-4" />} title="PIN protection" detail="Control who can view" onClick={() => setUpgradeFeature("PIN-protected codes")} />
+          <PremiumTile icon={<ShieldCheck className="size-4" />} title="Secure sharing" detail="Private code destinations" onClick={() => setUpgradeFeature("Secure sharing")} />
+          <PremiumTile icon={<Building2 className="size-4" />} title="Business tools" detail="Attendance and reports" onClick={() => setUpgradeFeature("Business tools")} />
+        </div>
+        {session ? <div className="mt-4 rounded-xl border border-line bg-paper p-3">
+          <p className="font-semibold text-ink">Create a PIN-protected QR</p><p className="mt-1 text-xs text-mute">Your message is stored behind a secure PIN screen. Share the PIN separately from the QR.</p>
+          <input inputMode="numeric" maxLength={8} value={pinValue} onChange={(e) => setPinValue(e.target.value.replace(/\D/g, "").slice(0, 8))} placeholder="Choose a 4–8 digit PIN" className="mt-2 min-h-11 w-full rounded-lg bg-card px-3 text-ink" />
+          <button type="button" disabled={saving || pinValue.length < 4 || !message.trim()} onClick={() => void handleProtectedCode()} className="mt-2 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent disabled:opacity-40">Create protected QR</button>
+        </div> : null}
+        <button type="button" onClick={() => setUpgradeFeature("King Codes Pro and Business plans")} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 font-semibold text-on-accent">
+          Explore Pro & Business <ArrowRight className="size-4" />
+        </button>
+      </section>
+
+      {upgradeFeature ? <UpgradeNotice feature={upgradeFeature} onClose={() => setUpgradeFeature(null)} /> : null}
+      <InstallCard />
+    </main>
+  );
+}
+
+
+function PremiumTile({ icon, title, detail, onClick }: { icon: ReactNode; title: string; detail: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex min-h-24 flex-col items-start rounded-xl border border-line bg-paper p-3 text-left transition-colors hover:border-accent">
+      <span className="text-accent">{icon}</span>
+      <span className="mt-2 text-sm font-bold text-ink">{title}</span>
+      <span className="text-xs text-mute">{detail}</span>
+    </button>
+  );
+}
+
+function UpgradeNotice({ feature, onClose }: { feature: string; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center" role="presentation" onClick={onClose}>
+      <section role="dialog" aria-modal="true" aria-labelledby="upgrade-title" onClick={(event) => event.stopPropagation()} className="w-full max-w-md rounded-3xl bg-card p-5 shadow-2xl">
+        <div className="flex items-center justify-between">
+          <span className="rounded-xl bg-paper p-2 text-accent"><Crown className="size-6" /></span>
+          <button type="button" onClick={onClose} className="rounded-full px-3 py-2 text-sm font-semibold text-mute">Close</button>
+        </div>
+        <h2 id="upgrade-title" className="mt-4 font-display text-2xl text-ink">Unlock {feature}</h2>
+        <p className="mt-2 text-sm leading-6 text-mute">This is a King Codes Pro or Business feature. Premium access will be activated after your payment is verified by the King Codes administrator.</p>
+        <div className="mt-4 rounded-2xl border border-line bg-paper p-4">
+          <p className="text-sm font-bold text-ink">How activation will work</p>
+          <ul className="mt-2 space-y-2 text-sm text-mute">
+            <li className="flex gap-2"><Check className="mt-0.5 size-4 shrink-0 text-accent" /> Choose a plan and view the official payment instructions.</li>
+            <li className="flex gap-2"><Check className="mt-0.5 size-4 shrink-0 text-accent" /> Submit your payment reference for verification.</li>
+            <li className="flex gap-2"><Check className="mt-0.5 size-4 shrink-0 text-accent" /> The administrator approves and activates your account.</li>
+          </ul>
+        </div>
+        <p className="mt-3 text-xs text-mute">Payments and account activation are not connected in this preview. No payment should be made using this screen.</p>
+        <button type="button" onClick={onClose} className="mt-4 min-h-12 w-full rounded-xl bg-accent font-semibold text-on-accent">Continue with Free</button>
+      </section>
+    </div>
+  );
+}
+
+function ModeButton({
+  pressed,
+  onClick,
+  children,
+}: {
+  pressed: boolean;
+  onClick: () => void;
+  children: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={`min-h-11 rounded-xl px-3 font-semibold transition-colors ${
+        pressed ? "bg-accent text-on-accent" : "bg-paper text-ink shadow-card"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ActionButton({
+  disabled,
+  onClick,
+  children,
+}: {
+  disabled: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-paper px-3 font-semibold text-ink shadow-card transition-colors enabled:hover:bg-line disabled:opacity-40"
+    >
+      {children}
+    </button>
+  );
+}
+
+function InstallCard() {
+  const [hidden, setHidden] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [steps, setSteps] = useState("");
+
+  useEffect(() => {
+    let seen = false;
+    try {
+      seen = localStorage.getItem(INSTALL_KEY) === "1";
+    } catch {
+      seen = false;
+    }
+    if (seen || isInstalled()) setHidden(true);
+    setSteps(installSteps());
+  }, []);
+
+  function dismiss() {
+    setHidden(true);
+    try {
+      localStorage.setItem(INSTALL_KEY, "1");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (hidden) return null;
+
+  return (
+    <section className="mt-4 rounded-2xl bg-card p-4 shadow-card">
+      <h2 className="font-semibold text-ink">Put King Codes on your phone</h2>
+      {open ? (
+        <div className="mt-2">
+          <p className="text-pretty text-ink">{steps}</p>
+          <p className="mt-2 text-pretty text-mute">
+            There is no file to install, and the zip is not the app. Publish this page, then open
+            that link in Safari or Chrome. If it is open inside this chat or another app, the
+            home-screen option will not appear.
+          </p>
+          <button
+            type="button"
+            onClick={dismiss}
+            className="mt-3 min-h-11 w-full rounded-xl bg-accent font-semibold text-on-accent"
+          >
+            Done
+          </button>
+        </div>
+      ) : (
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="min-h-11 flex-1 rounded-xl bg-accent font-semibold text-on-accent"
+          >
+            Show me how
+          </button>
+          <button
+            type="button"
+            onClick={dismiss}
+            className="min-h-11 flex-1 rounded-xl bg-paper font-semibold text-ink shadow-card"
+          >
+            Not now
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

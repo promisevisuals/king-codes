@@ -1,0 +1,115 @@
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+const GATEWAY = (import.meta.env.VITE_KING_CODES_GATEWAY as string | undefined) || "https://snxehcpichoskvdtuveh.supabase.co/functions/v1/king-codes-gateway";
+const SESSION_KEY = "king-codes-session-v1";
+
+export type KCUser = { id: string; email?: string; user_metadata?: { full_name?: string } };
+export type KCSession = { access_token: string; refresh_token: string; expires_at?: number; user: KCUser };
+export type SavedCode = { id: string; label: string; code_type: string; payload: string; created_at: string };
+
+function config() {
+  if (!SUPABASE_URL || !SUPABASE_KEY) throw new Error("King Codes account services are not configured yet.");
+  return { url: SUPABASE_URL.replace(/\/$/, ""), key: SUPABASE_KEY };
+}
+export function getSession(): KCSession | null {
+  try {
+    const value = localStorage.getItem(SESSION_KEY);
+    return value ? JSON.parse(value) as KCSession : null;
+  } catch { return null; }
+}
+function saveSession(value: KCSession | null) {
+  if (value) localStorage.setItem(SESSION_KEY, JSON.stringify(value));
+  else localStorage.removeItem(SESSION_KEY);
+}
+async function authRequest(path: string, body: unknown) {
+  const { url, key } = config();
+  const response = await fetch(`${url}/auth/v1/${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json", apikey: key }, body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.msg || data.message || data.error_description || "Account request failed.");
+  return data;
+}
+export async function signUp(email: string, password: string, fullName: string) {
+  const data = await authRequest("signup", { email, password, data: { full_name: fullName } });
+  if (data.access_token) saveSession(data as KCSession);
+  return data as KCSession | { user: KCUser };
+}
+export async function signIn(email: string, password: string) {
+  const data = await authRequest("token?grant_type=password", { email, password });
+  saveSession(data as KCSession);
+  return data as KCSession;
+}
+export function signOut() { saveSession(null); }
+async function rest(path: string, init: RequestInit = {}) {
+  const { url, key } = config();
+  const send = async (token: string) => {
+    const headers = new Headers(init.headers);
+    headers.set("apikey", key);
+    headers.set("Content-Type", "application/json");
+    headers.set("Authorization", `Bearer ${token}`);
+    return fetch(`${url}/rest/v1/${path}`, { ...init, headers });
+  };
+  let session = getSession();
+  let response = await send(session?.access_token || key);
+  if (response.status === 401 && session?.refresh_token) {
+    try {
+      const refreshed = await authRequest("token?grant_type=refresh_token", { refresh_token: session.refresh_token }) as KCSession;
+      saveSession(refreshed);
+      session = refreshed;
+      response = await send(session.access_token);
+    } catch { saveSession(null); }
+  }
+  const body = await response.text();
+  if (!response.ok) throw new Error(body || `Request failed (${response.status}).`);
+  return body ? JSON.parse(body) : null;
+}
+export async function saveCode(label: string, codeType: string, payload: string) {
+  const rows = await rest("king_codes_codes?select=id,label,code_type,payload,created_at", {
+    method: "POST", headers: { Prefer: "return=representation" },
+    body: JSON.stringify({ label, code_type: codeType, payload }),
+  });
+  return rows[0] as SavedCode;
+}
+export async function listCodes() {
+  return await rest("king_codes_codes?select=id,label,code_type,payload,created_at&order=created_at.desc") as SavedCode[];
+}
+export async function createProtectedCode(label: string, payload: string, pin: string) {
+  const session = getSession();
+  if (!session) throw new Error("Sign in to create a protected code.");
+  if (!GATEWAY) throw new Error("Protected-code service is not configured.");
+  const response = await fetch(GATEWAY, { method: "POST", headers: { "Content-Type": "application/json", apikey: config().key, Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify({ action: "create-protected", label, payload, pin }) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Could not create protected code.");
+  return data as { id: string; label: string; created_at: string };
+}
+export async function resolveProtectedCode(id: string, pin: string) {
+  if (!GATEWAY) throw new Error("Protected-code service is not configured.");
+  const { key } = config();
+  const response = await fetch(GATEWAY, { method: "POST", headers: { "Content-Type": "application/json", apikey: key, Authorization: `Bearer ${key}` }, body: JSON.stringify({ action: "resolve", id, pin }) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Could not open this code.");
+  return data as { label: string; payload: string };
+}
+export type KCOrganisation = { id: string; name: string; created_at: string };
+export type KCEmployee = { id: string; full_name: string; employee_code: string; phone: string | null; active: boolean };
+export async function createOrganisation(name: string) {
+  const rows = await rest("king_codes_organisations?select=id,name,created_at", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ name }) });
+  return rows[0] as KCOrganisation;
+}
+export async function listOrganisations() {
+  return await rest("king_codes_organisations?select=id,name,created_at&order=created_at.desc") as KCOrganisation[];
+}
+export async function addEmployee(organisationId: string, fullName: string, employeeCode: string, phone: string) {
+  const rows = await rest("king_codes_employees?select=id,full_name,employee_code,phone,active", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ organisation_id: organisationId, full_name: fullName, employee_code: employeeCode, phone: phone || null }) });
+  return rows[0] as KCEmployee;
+}
+export async function listEmployees(organisationId: string) {
+  return await rest(`king_codes_employees?select=id,full_name,employee_code,phone,active&organisation_id=eq.${encodeURIComponent(organisationId)}&order=full_name.asc`) as KCEmployee[];
+}
+export async function markAttendance(organisationId: string, employeeId: string, day: string, method: "manual" | "code" | "qr" = "manual") {
+  return await rest("king_codes_attendance?on_conflict=employee_id,attendance_day", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify({ organisation_id: organisationId, employee_id: employeeId, attendance_day: day, method }) });
+}
+export async function submitPayment(plan: "pro" | "business", amount: number, reference: string) {
+  return await rest("king_codes_payment_requests?select=id,plan,amount,payment_reference,status,created_at", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ plan, amount, payment_reference: reference.trim() }) });
+}

@@ -1,0 +1,58 @@
+@import "tailwindcss";
+@import "@fontsource/fraunces/latin-600.css";
+@import "@fontsource/source-sans-3/latin-400.css";
+@import "@fontsource/source-sans-3/latin-600.css";
+
+@theme {
+  --color-paper: #f3efe6;
+  --color-card: #fffdf8;
+  --color-ink: #1c1915;
+  --color-mute: #6d655c;
+  --color-line: #e4ddd2;
+  --color-accent: #0f6b4f;
+  --color-on-accent: #f3fff8;
+  --color-warn: #9a3412;
+  --color-code: #ffffff;
+  --font-sans: "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+  --shadow-card: 0 0 0 1px rgba(28, 25, 21, 0.08), 0 1px 2px rgba(28, 25, 21, 0.04);
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-paper: #101613;
+    --color-card: #18231d;
+    --color-ink: #e8f1ec;
+    --color-mute: #9db0a6;
+    --color-line: #2c3b33;
+    --color-accent: #4cc79b;
+    --color-on-accent: #062117;
+    --color-warn: #fdba74;
+    --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+}
+
+.page-safe {
+  padding-top: max(1.5rem, env(safe-area-inset-top));
+  padding-bottom: max(2.5rem, env(safe-area-inset-bottom));
+}
