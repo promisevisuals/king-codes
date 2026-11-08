@@ -110,6 +110,14 @@ export async function listEmployees(organisationId: string) {
 export async function markAttendance(organisationId: string, employeeId: string, day: string, method: "manual" | "code" | "qr" = "manual") {
   return await rest("king_codes_attendance?on_conflict=employee_id,attendance_day", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify({ organisation_id: organisationId, employee_id: employeeId, attendance_day: day, method }) });
 }
-export async function submitPayment(plan: "pro" | "business", amount: number, reference: string) {
-  return await rest("king_codes_payment_requests?select=id,plan,amount,payment_reference,status,created_at", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ plan, amount, payment_reference: reference.trim() }) });
+export type KCBillingConfig = { pro_monthly_ngn:number; pro_yearly_ngn:number; business_monthly_ngn:number; business_yearly_ngn:number; business_employee_limit:number; grace_period_days:number; monthly_days:number; yearly_days:number; payment_enabled:boolean; bank_name:string|null; account_name:string|null; account_number:string|null };
+export async function getBillingConfig(): Promise<KCBillingConfig> {
+  const {url,key}=config();
+  const response=await fetch(GATEWAY,{method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:`Bearer ${key}`},body:JSON.stringify({action:"billing-config"})});
+  const data=await response.json();
+  if(!response.ok) throw new Error(data.error||"Could not load King Codes pricing.");
+  return data as KCBillingConfig;
+}
+export async function submitPayment(plan: "pro" | "business", billingPeriod:"monthly"|"yearly", amount: number, reference: string) {
+  return await rest("king_codes_payment_requests?select=id,plan,billing_period,amount,payment_reference,status,created_at", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ plan, billing_period:billingPeriod, amount, payment_reference: reference.trim() }) });
 }
