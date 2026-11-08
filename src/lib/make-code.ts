@@ -8,7 +8,7 @@ const BARCODE_FAILED = "Could not make a barcode from this text.";
 export async function makeQr(text: string): Promise<string> {
   try {
     return await toDataURL(text, {
-      errorCorrectionLevel: "M",
+      errorCorrectionLevel: "H",
       margin: 4,
       width: 512,
       color: { dark: "#000000", light: "#ffffff" },
