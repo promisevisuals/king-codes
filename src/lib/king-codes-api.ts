@@ -107,6 +107,13 @@ export async function createDynamicLink(label:string,destinationUrl:string,maxSc
   const data=await response.json(); if(!response.ok) throw new Error(data.error||"Could not create dynamic QR.");
   return data as KCDynamicLink;
 }
+export async function updateDynamicLink(id:string,label:string,destinationUrl:string) {
+  if(!GATEWAY) throw new Error("Dynamic QR service is not configured.");
+  const {key}=config(),session=getSession(); if(!session) throw new Error("Sign in first.");
+  const response=await fetch(GATEWAY,{method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:`Bearer ${session.access_token}`},body:JSON.stringify({action:"update-dynamic",id,label,destination_url:destinationUrl})});
+  const data=await response.json(); if(!response.ok) throw new Error(data.error||"Could not update dynamic QR.");
+  return data as KCDynamicLink;
+}
 export async function listDynamicLinks() {
   return await rest("king_codes_dynamic_links?select=id,slug,label,destination_url,max_scans,expires_at,scan_count,created_at&order=created_at.desc") as KCDynamicLink[];
 }
