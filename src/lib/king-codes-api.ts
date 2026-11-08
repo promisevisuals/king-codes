@@ -99,6 +99,24 @@ export async function resolveProtectedCode(id: string, pin: string) {
   if (!response.ok) throw new Error(data.error || "Could not open this code.");
   return data as { label: string; payload: string };
 }
+export type KCDynamicLink = { id:string; slug:string; label:string; destination_url:string; max_scans:number|null; expires_at:string|null; scan_count:number; created_at:string; short_url?:string };
+export async function createDynamicLink(label:string,destinationUrl:string,maxScans:number|null,expiresAt:string|null) {
+  if(!GATEWAY) throw new Error("Dynamic QR service is not configured.");
+  const {key}=config(),session=getSession(); if(!session) throw new Error("Sign in first.");
+  const response=await fetch(GATEWAY,{method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:`Bearer ${session.access_token}`},body:JSON.stringify({action:"create-dynamic",label,destination_url:destinationUrl,max_scans:maxScans,expires_at:expiresAt})});
+  const data=await response.json(); if(!response.ok) throw new Error(data.error||"Could not create dynamic QR.");
+  return data as KCDynamicLink;
+}
+export async function listDynamicLinks() {
+  return await rest("king_codes_dynamic_links?select=id,slug,label,destination_url,max_scans,expires_at,scan_count,created_at&order=created_at.desc") as KCDynamicLink[];
+}
+export async function resolveDynamicLink(slug:string) {
+  if(!GATEWAY) throw new Error("Dynamic QR service is not configured.");
+  const {key}=config();
+  const response=await fetch(GATEWAY,{method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:`Bearer ${key}`},body:JSON.stringify({action:"resolve-dynamic",slug})});
+  const data=await response.json(); if(!response.ok) throw new Error(data.error||"This dynamic QR link is unavailable.");
+  return data as {redirect_url:string;scan_count:number};
+}
 export type KCOrganisation = { id: string; name: string; created_at: string };
 export type KCEmployee = { id: string; full_name: string; employee_code: string; phone: string | null; active: boolean };
 export async function createOrganisation(name: string) {
