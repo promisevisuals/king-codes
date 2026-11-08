@@ -14,6 +14,24 @@ alter table public.king_codes_analytics_events enable row level security;
 alter table public.king_codes_billing_config enable row level security;
 alter table public.king_codes_pin_attempts enable row level security;
 
+-- FORCE RLS so the table owner is subject to the same policies.
+alter table public.king_codes_profiles force row level security;
+alter table public.king_codes_codes force row level security;
+alter table public.king_codes_organisations force row level security;
+alter table public.king_codes_employees force row level security;
+alter table public.king_codes_attendance force row level security;
+alter table public.king_codes_payment_requests force row level security;
+alter table public.king_codes_subscriptions force row level security;
+alter table public.king_codes_analytics_events force row level security;
+alter table public.king_codes_billing_config force row level security;
+alter table public.king_codes_pin_attempts force row level security;
+
+-- PIN attempts and billing configuration are service-role-only.
+revoke all on table public.king_codes_pin_attempts from anon, authenticated;
+revoke all on table public.king_codes_billing_config from anon, authenticated;
+grant all on table public.king_codes_pin_attempts to service_role;
+grant all on table public.king_codes_billing_config to service_role;
+
 -- Explicit tenant isolation for every user/business-owned King Codes table.
 -- These policies are intentionally included in the repository migration so
 -- the database security is reproducible from source control.
