@@ -1,49 +1,45 @@
-# King Codes — current build and security handoff
+# King Codes — build and security handoff
 
-## Accepted source baseline
+## Accepted baseline
 - Repository: `beaconhillacademy123/king-codes`
-- Application source baseline: production deployment built from commit `9252cddb014145358a677adb474c8fd5725437b2` (`Improve logo preview and plan status display`).
 - Production URL: https://king-codes.vercel.app
-- Keep this fuller application baseline. Do not replace it with the thinner earlier package.
-- Tenant-isolation migration changes are database-only source changes; they do not intentionally change the UI.
+- Keep the fuller app source, including the logo upload/preview and logo-centred QR generation path. Do not replace it with the thinner starter.
+- Dedicated Supabase project: `dbbwrdtzyzgdpwwzltqz` at `https://dbbwrdtzyzgdpwwzltqz.supabase.co`. This is separate from Beacon Hill Academy's project.
 
-## Product features in this baseline
-- Free QR and barcode creation, saved codes, logo upload/preview, PIN-protected code flow.
-- Business organisations, employees and attendance entry/reporting.
-- Admin payment request review screen.
-- Pro and Business plan pricing is configured in the database.
-- Payment activation remains disabled. Do not publish bank details, invite transfers, approve live payments, or represent subscriptions as purchasable until the security and deployment checklist below is complete.
+## Database source of truth
+- `supabase/migrations/20261108170000_king_codes_initial_schema.sql` creates the ten King Codes tables and new-account defaults.
+- `supabase/migrations/20261109090000_king_codes_tenant_isolation.sql` enables and forces RLS on all ten tables and applies owner/organisation policies.
+- PIN attempts and billing configuration have no client policies; direct privileges are revoked from anon/authenticated. The trusted Edge Function uses service-role access.
+- Apply migrations in timestamp order to the dedicated King Codes project only.
 
-## Database security — explicit tenant isolation
-- Migration `supabase/migrations/20261108180000_harden_king_codes_access.sql` restricts table privileges, protects billing/PIN-attempt tables, makes the attendance report security-invoker, and revokes client execution of King Codes helper functions.
-- Migration `supabase/migrations/20261109090000_king_codes_tenant_isolation.sql` explicitly enables row-level security on all ten King Codes tables before defining policies. Billing configuration and PIN-attempt tables remain server-only and receive no client policies.
-- The tenant-isolation policies define:
-  - Profiles and saved codes: `user_id = auth.uid()`.
-  - Organisations: `owner_id = auth.uid()`.
-  - Employees and attendance: organisation must belong to `auth.uid()`.
-  - Payment requests and subscriptions: user-owned rows only; client cannot update subscriptions.
-  - Analytics: owner-only; inserted code references must also belong to that owner.
-  - UPDATE policies use both `USING` and `WITH CHECK`, preventing ownership reassignment.
-- Explicit RLS enablement makes this migration enforceable on a fresh database, provided the preceding schema/table migrations have been applied.
-- These policies were applied to the currently connected Supabase project on 2026-11-09. **That project is still shared with Beacon Hill Academy.** Do not mistake table prefixes or RLS for a separate Supabase project. A dedicated King Codes project is still required before launch.
+## No shared-project fallback
+Set these in Vercel Production, Preview and Development:
+- `VITE_SUPABASE_URL=https://dbbwrdtzyzgdpwwzltqz.supabase.co`
+- `VITE_SUPABASE_ANON_KEY=<anon key from King Codes project>`
+- `VITE_KING_CODES_GATEWAY=https://dbbwrdtzyzgdpwwzltqz.supabase.co/functions/v1/king-codes-gateway`
 
-## Cross-account isolation verification — 2026-11-09
-A temporary test code row was inserted for Account A, then queried under two separate authenticated JWT subject claims:
-- Account B read count: **0** (the other account's row was not visible).
-- Account A read count: **1** (the owner could read its own row).
-- The temporary fixture was deleted after the test.
-This is a successful database-level RLS test for `king_codes_codes`. It is not a complete end-to-end browser test, and it does not by itself verify every business table or Edge Function.
+The browser API must not contain a hard-coded Beacon Hill Academy fallback. Missing environment variables must produce a configuration error, never a connection to the school database.
 
-## Still required before accepting money
-1. Create and migrate a dedicated King Codes Supabase project; move Vercel environment variables and Edge Functions to it. Do not touch Beacon Hill tables.
-2. Run two-account isolation tests for organisations, employees, attendance, analytics and payment requests, including cross-organisation insert/update attempts.
-3. Verify the deployed PIN endpoint's eight-attempt lockout and rate-limit behavior against the actual deployed Edge Function source. Keep PIN-attempt storage server-only.
-4. Verify admin approval and rejection with a non-admin account (must be denied) and the admin account (allowed); verify payment activation is still false.
-5. Run a clean dependency install, full typecheck, tests and production build; inspect the resulting Vercel deployment and smoke-test the live application.
-6. Keep payment instructions and bank-transfer submission disabled until all checks pass.
+## PIN gateway
+- Source: `supabase/functions/king-codes-gateway/index.ts`; deployed version 2.
+- Per-PIN random salt + PBKDF2-SHA256 (150,000 iterations).
+- Failed attempts store a derived IP key, not the raw IP or PIN.
+- Eight failed attempts for the same code/IP key in 15 minutes trigger a 15-minute lockout.
+- Rate-limit logging/count errors fail closed.
+- Bank details are hidden while payments are disabled.
 
-## Build/deployment status
-- Vercel deployment for commit `9252cddb014145358a677adb474c8fd5725437b2` was confirmed `READY` on production.
-- The later database-only migration commits must receive their own Vercel deployment check; do not infer that check from the earlier deployment.
-- The earlier handoff statements claiming no authentication, no attendance persistence, or no admin review screen are stale and do not describe this fuller source baseline.
-- Do not claim launch readiness until the dedicated database, PIN verification, complete cross-account tests, and full build checks are finished.
+## Payment safety
+- `payment_enabled=false` is the required state.
+- The server refuses subscription activation while payments are disabled.
+- Do not enable payments or publish bank details until all outstanding isolation and PIN-lockout tests pass.
+
+## Verification
+Previously reported passed: two-account saved-code isolation (Account B could not read Account A's saved code).
+Still outstanding: two-account organisation/employee/attendance/payment tests; live eight-wrong-PIN lockout test; signup trigger test; complete payment review test; full clean build/browser QA.
+No Beacon Hill Academy user records or existing King Codes accounts were migrated to the separate project.
+
+## Logo QR
+The current fuller app source includes logo upload/preview and logo-centred QR generation. Verify QR scanning across different phone cameras and logo sizes before treating it as production-ready. Pro entitlement enforcement must also be checked.
+
+## Release gate
+Payments remain OFF until all outstanding security tests and deployment checks pass.
