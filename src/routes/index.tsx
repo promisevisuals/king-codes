@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, signIn, signOut, signUp, verifySignupOtp, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, signIn, signOut, signUp, verifySignupOtp, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -196,7 +196,7 @@ function Home() {
   const [bulkCsv, setBulkCsv] = useState("Label,Payload\\nWebsite,https://example.com\\nContact,+2348000000000");
   const [bulkItems, setBulkItems] = useState<BulkQrItem[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [cardName,setCardName]=useState(""); const [cardCompany,setCardCompany]=useState(""); const [cardTitle,setCardTitle]=useState(""); const [cardPhone,setCardPhone]=useState(""); const [cardEmail,setCardEmail]=useState(""); const [cardWebsite,setCardWebsite]=useState(""); const [cardBusy,setCardBusy]=useState(false);
+  const [cardName,setCardName]=useState(""); const [cardCompany,setCardCompany]=useState(""); const [cardTitle,setCardTitle]=useState(""); const [cardPhone,setCardPhone]=useState(""); const [cardEmail,setCardEmail]=useState(""); const [cardWebsite,setCardWebsite]=useState(""); const [cardBusy,setCardBusy]=useState(false);\n  const [inventoryProducts,setInventoryProducts]=useState<KCInventoryProduct[]>([]); const [inventoryName,setInventoryName]=useState(""); const [inventorySku,setInventorySku]=useState(""); const [inventoryQty,setInventoryQty]=useState("0"); const [inventoryThreshold,setInventoryThreshold]=useState("5"); const [inventoryUnit,setInventoryUnit]=useState("pcs"); const [inventorySearch,setInventorySearch]=useState(""); const [inventoryBusy,setInventoryBusy]=useState(false); const [inventoryAdjustments,setInventoryAdjustments]=useState<Record<string,string>>({}); const [inventoryBarcodes,setInventoryBarcodes]=useState<Record<string,string>>({});
 
   useEffect(() => {
     const draft = readDraft();
@@ -269,7 +269,7 @@ function Home() {
     if (session?.user.app_metadata?.role === "admin") void adminListPayments().then(setAdminPayments).catch(e => setAdminMessage(e instanceof Error ? e.message : "Admin access unavailable."));
     if (!session) { setSavedCodes([]); setOrganisations([]); setEmployees([]); setSelectedOrg(""); return; }
     void listCodes().then(setSavedCodes).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load saved codes."));
-    void listDynamicLinks().then(setDynamicLinks).catch(() => setDynamicLinks([]));
+    void listDynamicLinks().then(setDynamicLinks).catch(() => setDynamicLinks([]));\n    void listInventoryProducts().then(setInventoryProducts).catch(() => setInventoryProducts([]));
     void listOrganisations().then((items) => { setOrganisations(items); if (items[0]) setSelectedOrg(items[0].id); }).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load businesses."));
   }, [session]);
   useEffect(() => {
@@ -371,7 +371,36 @@ function Home() {
     finally { setDynamicBusy(false); }
   }
 
-  async function handleCreateOrg() {
+
+  async function handleAddInventoryProduct() {
+    if(!session){setAccountMessage("Sign in to manage inventory.");return;}
+    const name=inventoryName.trim(),sku=inventorySku.trim().toUpperCase(),qty=Number(inventoryQty),threshold=Number(inventoryThreshold);
+    if(!name||!sku){setAccountMessage("Enter a product name and SKU/barcode.");return;}
+    if(!Number.isInteger(qty)||qty<0||!Number.isInteger(threshold)||threshold<0){setAccountMessage("Quantity and low-stock level must be whole numbers.");return;}
+    if(sku.length>40||! /^[A-Za-z0-9._/-]+$/.test(sku)){setAccountMessage("Use a barcode-friendly SKU with letters, numbers, dots, dashes or slashes (maximum 40 characters).");return;}
+    setInventoryBusy(true);
+    try {
+      const product=await createInventoryProduct({name,sku,barcode_value:sku,quantity:qty,low_stock_threshold:threshold,unit:inventoryUnit.trim()||"pcs"});
+      const maker=await import("@/lib/make-code"); setInventoryBarcodes(v=>({...v,[product.id]:maker.makeBarcode(product.barcode_value,true)}));
+      setInventoryProducts(items=>[...items,product].sort((a,b)=>a.name.localeCompare(b.name)));
+      setInventoryName("");setInventorySku("");setInventoryQty("0");setAccountMessage("Product added to inventory.");
+    } catch(e){setAccountMessage(e instanceof Error?e.message:"Could not add this product.");}
+    finally{setInventoryBusy(false);}
+  }
+  async function handleInventoryAdjustment(product:KCInventoryProduct,sign:1|-1) {
+    const amount=Number(inventoryAdjustments[product.id]||"1");
+    if(!Number.isInteger(amount)||amount<1||amount>1000000){setAccountMessage("Enter a valid stock quantity.");return;}
+    setInventoryBusy(true);
+    try {
+      const updated=await adjustInventoryStock(product.id,amount*sign,sign>0?"Stock received":"Stock removed");
+      setInventoryProducts(items=>items.map(p=>p.id===updated.id?updated:p));setAccountMessage("Stock updated and movement recorded.");
+    } catch(e){setAccountMessage(e instanceof Error?e.message:"Could not update stock.");}
+    finally{setInventoryBusy(false);}
+  }
+  async function refreshInventory() {
+    try{setInventoryProducts(await listInventoryProducts());}catch(e){setAccountMessage(e instanceof Error?e.message:"Could not refresh inventory.");}
+  }
+\n  async function handleCreateOrg() {
     try { const org = await createOrganisation(orgName.trim()); setOrganisations((items) => [org, ...items]); setSelectedOrg(org.id); setOrgName(""); setAccountMessage("Business workspace created."); }
     catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not create business."); }
   }
@@ -662,6 +691,34 @@ function Home() {
         <div className="mt-2 grid grid-cols-2 gap-2"><input value={cardPhone} onChange={e=>setCardPhone(e.target.value)} placeholder="Phone number" className="min-h-11 min-w-0 rounded-lg bg-paper px-3 text-sm text-ink"/><input type="email" value={cardEmail} onChange={e=>setCardEmail(e.target.value)} placeholder="Email address" className="min-h-11 min-w-0 rounded-lg bg-paper px-3 text-sm text-ink"/></div>
         <input value={cardWebsite} onChange={e=>setCardWebsite(e.target.value)} placeholder="Website (https://...)" className="mt-2 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/>
         <button type="button" disabled={cardBusy||!cardName.trim()} onClick={()=>void handleBusinessCard()} className="mt-3 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent disabled:opacity-40">{cardBusy?"Creating…":"Create contact QR"}</button>
+      </section> : null}
+
+
+      {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-center justify-between gap-2"><div className="flex items-center gap-2"><Building2 className="size-5 text-accent"/><h2 className="font-display text-xl text-ink">Inventory & barcodes</h2></div><span className="rounded-full bg-paper px-2 py-1 text-xs font-bold text-accent">PRO</span></div>
+        <p className="mt-1 text-sm text-mute">Register products, generate printable Code 128 barcodes, monitor stock and record incoming or outgoing quantities.</p>
+        {activePlan==="free"&&session.user.app_metadata?.role!=="admin" ? <button type="button" onClick={()=>setUpgradeFeature("Inventory barcode management")} className="mt-3 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent">Unlock inventory with Pro</button> : <>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <input value={inventoryName} onChange={e=>setInventoryName(e.target.value)} placeholder="Product name *" className="min-h-11 min-w-0 rounded-lg bg-paper px-3 text-sm text-ink"/>
+            <input value={inventorySku} onChange={e=>setInventorySku(e.target.value)} placeholder="SKU / barcode *" className="min-h-11 min-w-0 rounded-lg bg-paper px-3 text-sm text-ink"/>
+            <input value={inventoryQty} onChange={e=>setInventoryQty(e.target.value.replace(/\D/g,"").slice(0,7))} inputMode="numeric" placeholder="Opening quantity" className="min-h-11 min-w-0 rounded-lg bg-paper px-3 text-sm text-ink"/>
+            <input value={inventoryThreshold} onChange={e=>setInventoryThreshold(e.target.value.replace(/\D/g,"").slice(0,7))} inputMode="numeric" placeholder="Low-stock alert at" className="min-h-11 min-w-0 rounded-lg bg-paper px-3 text-sm text-ink"/>
+          </div>
+          <input value={inventoryUnit} onChange={e=>setInventoryUnit(e.target.value)} placeholder="Unit (pcs, boxes, kg…)" className="mt-2 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/>
+          <button type="button" disabled={inventoryBusy||!inventoryName.trim()||!inventorySku.trim()} onClick={()=>void handleAddInventoryProduct()} className="mt-2 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent disabled:opacity-40">{inventoryBusy?"Saving…":"Add product & create barcode"}</button>
+          <div className="mt-4 flex items-center justify-between gap-2"><h3 className="font-semibold text-ink">Stock overview</h3><button type="button" onClick={()=>void refreshInventory()} className="text-xs font-semibold text-accent">Refresh</button></div>
+          <div className="mt-2 grid grid-cols-3 gap-2"><div className="rounded-lg bg-paper p-3"><p className="text-lg font-bold text-ink">{inventoryProducts.length}</p><p className="text-xs text-mute">Products</p></div><div className="rounded-lg bg-paper p-3"><p className="text-lg font-bold text-ink">{inventoryProducts.reduce((n,p)=>n+p.quantity,0).toLocaleString()}</p><p className="text-xs text-mute">Units in stock</p></div><div className="rounded-lg bg-paper p-3"><p className="text-lg font-bold text-ink">{inventoryProducts.filter(p=>p.quantity<=p.low_stock_threshold).length}</p><p className="text-xs text-mute">Low stock</p></div></div>
+          <input value={inventorySearch} onChange={e=>setInventorySearch(e.target.value)} placeholder="Search product, SKU or barcode…" className="mt-3 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/>
+          <div className="mt-2 space-y-2">{inventoryProducts.filter(p=>(p.name+" "+p.sku+" "+p.barcode_value).toLowerCase().includes(inventorySearch.toLowerCase())).map(product=><article key={product.id} className="rounded-xl border border-line bg-paper p-3">
+            <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="font-semibold text-ink">{product.name}</p><p className="text-xs text-mute">SKU: {product.sku}</p></div><span className={product.quantity<=product.low_stock_threshold?"shrink-0 rounded-full bg-red-100 px-2 py-1 text-xs font-bold text-red-700":"shrink-0 rounded-full bg-card px-2 py-1 text-xs font-bold text-ink"}>{product.quantity} {product.unit}</span></div>
+            {product.quantity<=product.low_stock_threshold?<p className="mt-1 text-xs font-semibold text-red-700">Low stock · alert at {product.low_stock_threshold}</p>:null}
+            {inventoryBarcodes[product.id]?<img src={inventoryBarcodes[product.id]} alt={"Barcode "+product.sku} className="mt-2 h-20 w-full bg-white object-contain"/>:<button type="button" onClick={async()=>{const maker=await import("@/lib/make-code");setInventoryBarcodes(v=>({...v,[product.id]:maker.makeBarcode(product.barcode_value,true)}));}} className="mt-2 text-xs font-semibold text-accent">Generate barcode preview</button>}
+            <div className="mt-2 flex items-center gap-2"><input value={inventoryAdjustments[product.id]||"1"} onChange={e=>setInventoryAdjustments(v=>({...v,[product.id]:e.target.value.replace(/\D/g,"").slice(0,7)}))} inputMode="numeric" aria-label={"Quantity adjustment for "+product.name} className="min-h-10 w-20 rounded-lg bg-card px-2 text-sm text-ink"/><button type="button" disabled={inventoryBusy} onClick={()=>void handleInventoryAdjustment(product,1)} className="min-h-10 flex-1 rounded-lg bg-accent px-2 text-xs font-semibold text-on-accent">+ Receive stock</button><button type="button" disabled={inventoryBusy||product.quantity===0} onClick={()=>void handleInventoryAdjustment(product,-1)} className="min-h-10 flex-1 rounded-lg bg-card px-2 text-xs font-semibold text-ink">− Remove stock</button></div>
+            {inventoryBarcodes[product.id]?<button type="button" onClick={()=>{const a=document.createElement("a");a.href=inventoryBarcodes[product.id];a.download=product.sku+"-barcode.png";a.click();}} className="mt-2 min-h-9 w-full rounded-lg bg-card text-xs font-semibold text-accent">Download barcode PNG</button>:null}
+          </article>)}
+          {!inventoryProducts.length?<p className="rounded-lg bg-paper p-3 text-sm text-mute">No products yet. Add your first item above.</p>:null}
+          </div>
+        </>}
       </section> : null}
 
       {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><div className="flex items-center justify-between"><h2 className="font-semibold text-ink">Analytics · 30 days</h2><button type="button" onClick={()=>void getAnalytics(30).then(setAnalytics).catch(e=>setAccountMessage(e instanceof Error?e.message:"Analytics unavailable."))} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Refresh</button></div><div className="mt-3 grid grid-cols-4 gap-2">{["created","download","share","scan"].map(k=><div key={k} className="rounded-lg bg-paper p-3"><p className="text-lg font-bold text-ink">{analytics.filter(x=>x.event_type===k).length}</p><p className="text-xs capitalize text-mute">{k}</p></div>)}</div></section>:null}
