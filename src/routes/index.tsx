@@ -306,7 +306,7 @@ function Home() {
             <p className="text-xs font-bold uppercase tracking-[0.22em] text-accent">Scan · Share · Connect</p>
             <h1 className="mt-1 font-display text-4xl text-balance text-accent">King Codes</h1>
           </div>
-          <span className="rounded-full border border-line bg-card px-3 py-1.5 text-xs font-bold text-accent">FREE PLAN</span>
+          <span className="rounded-full border border-line bg-card px-3 py-1.5 text-xs font-bold text-accent">{activePlan.toUpperCase()} PLAN</span>
         </div>
         <p className="mt-2 text-pretty text-mute">
           Create QR codes and barcodes for everyday life, communities and businesses.
@@ -351,7 +351,7 @@ function Home() {
         {scanResult ? <div className="mt-3 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-accent">{scanLabel || "Notice"}</p><p className="mt-1 whitespace-pre-wrap break-words text-ink">{scanResult}</p></div> : null}
       </section> : null}
 
-      {activePlan !== "free" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR</h2><p className="mt-1 text-xs text-mute">Upload a small brand logo to place it in the centre of your QR code.</p><input className="mt-3 block w-full text-sm text-ink" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024){setAccountMessage("Logo must be 2MB or smaller.");return;}const reader=new FileReader();reader.onload=()=>setLogoDataUrl(String(reader.result));reader.readAsDataURL(file);}}/>{logoDataUrl?<div className="mt-2 flex items-center gap-3"><img src={logoDataUrl} alt="Logo preview" className="size-14 rounded-lg bg-white object-contain p-1"/><button type="button" onClick={()=>setLogoDataUrl(null)} className="text-sm font-semibold text-accent">Remove</button></div>:null}</section> : <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR · Pro</h2><p className="mt-1 text-sm text-mute">Logo branding is available with an active Pro or Business subscription.</p></section>}
+      {activePlan !== "free" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR</h2><p className="mt-1 text-xs text-mute">Choose a PNG, JPG or WebP logo (maximum 2 MB). It will appear in the QR preview below before you download.</p><label className="mt-3 flex min-h-12 cursor-pointer items-center justify-center rounded-xl border border-dashed border-line bg-paper px-3 text-sm font-semibold text-ink">{logoDataUrl ? "Change logo" : "Upload logo"}<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024){setAccountMessage("Logo must be 2MB or smaller.");e.target.value="";return;}if(!["image/png","image/jpeg","image/webp"].includes(file.type)){setAccountMessage("Please choose a PNG, JPG or WebP image.");e.target.value="";return;}const reader=new FileReader();reader.onload=()=>{setLogoDataUrl(String(reader.result));setAccountMessage("Logo uploaded. The QR preview is updating.");};reader.readAsDataURL(file);}}/></label>{logoDataUrl?<div className="mt-3 rounded-xl border border-line bg-paper p-3"><p className="text-xs font-bold uppercase tracking-wide text-mute">Uploaded logo preview</p><img src={logoDataUrl} alt="Selected logo preview" className="mx-auto mt-2 size-24 rounded-lg bg-white object-contain p-2"/><button type="button" onClick={()=>setLogoDataUrl(null)} className="mt-2 w-full rounded-lg bg-card px-3 py-2 text-sm font-semibold text-accent">Remove logo</button></div>:null}</section> : <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR · Pro</h2><p className="mt-1 text-sm text-mute">Logo branding is available with an active Pro or Business subscription.</p></section>}
       <section className="mt-5 rounded-2xl bg-card p-4 shadow-card">
         <label htmlFor="msg" className="block font-semibold text-ink">
           Your message
@@ -432,6 +432,7 @@ function Home() {
                 if (!dataUrl) return;
                 setStatus("");
                 downloadCode(dataUrl, name);
+                void logAnalytics("download");
               }}
             >
               <Download className="size-4" aria-hidden="true" />
@@ -450,6 +451,7 @@ function Home() {
               if (!dataUrl) return;
               setStatus("");
               printCode(dataUrl);
+              void logAnalytics("print");
             }}
           >
             <Printer className="size-4" aria-hidden="true" />
