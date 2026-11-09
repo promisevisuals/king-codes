@@ -120,6 +120,54 @@ Deno.serve(async req=>{
   if(!data.payment_enabled){data.bank_name=null;data.account_name=null;data.account_number=null;}
   return reply(data);
  }
+
+ if(input.action==="create-support-ticket"){
+  const user=await userFrom(req);if(!user)return reply({error:"Sign in to contact support."},401);
+  const subject=typeof input.subject==="string"?input.subject.trim().slice(0,120):"",message=typeof input.message==="string"?input.message.trim().slice(0,4000):"";
+  if(subject.length<3||message.length<5)return reply({error:"Enter a subject and a message."},400);
+  const {data,error}=await admin.from("king_codes_support_tickets").insert({user_id:user.id,subject,message}).select("id,status,created_at").single();
+  if(error||!data)return reply({error:"Could not submit your support request."},500);return reply(data,201);
+ }
+ if(input.action==="admin-overview"){
+  const user=await requireAdmin(req);if(!user)return reply({error:"Administrator access required."},403);
+  const [{data:authData,error:authError},{data:profiles,error:profileError},{data:subscriptions,error:subError},{data:payments,error:paymentError},{data:tickets,error:ticketError}] = await Promise.all([
+   admin.auth.admin.listUsers({page:1,perPage:100}),
+   admin.from("king_codes_profiles").select("user_id,display_name,account_type"),
+   admin.from("king_codes_subscriptions").select("user_id,plan,status,expires_at,billing_period,starts_at,grace_until"),
+   admin.from("king_codes_payment_requests").select("id,user_id,plan,billing_period,amount,payment_reference,status,created_at,reviewed_at").order("created_at",{ascending:false}).limit(100),
+   admin.from("king_codes_support_tickets").select("id,user_id,subject,message,status,admin_note,created_at,updated_at").order("created_at",{ascending:false}).limit(100)
+  ]);
+  if(authError||profileError||subError||paymentError||ticketError)return reply({error:"Could not load the complete admin overview."},500);
+  const prof=new Map((profiles||[]).map(x=>[x.user_id,x])),subs=new Map((subscriptions||[]).map(x=>[x.user_id,x]));
+  const users=(authData?.users||[]).map(x=>({id:x.id,email:x.email||"",created_at:x.created_at,last_sign_in_at:x.last_sign_in_at||null,role:x.app_metadata?.role||"user",display_name:prof.get(x.id)?.display_name||x.user_metadata?.full_name||"",account_type:prof.get(x.id)?.account_type||"individual",subscription:subs.get(x.id)||{plan:"free",status:"free",expires_at:null,billing_period:null,starts_at:null,grace_until:null}}));
+  return reply({users,payments:payments||[],tickets:tickets||[],total_users:users.length});
+ }
+ if(input.action==="admin-set-subscription"){
+  const user=await requireAdmin(req);if(!user)return reply({error:"Administrator access required."},403);
+  const userId=typeof input.user_id==="string"?input.user_id:"",plan=String(input.plan||""),status=String(input.status||"");
+  if(!/^[0-9a-f-]{36}$/i.test(userId)||!["free","pro","business"].includes(plan)||!["free","active","expired"].includes(status))return reply({error:"Invalid subscription update."},400);
+  const now=new Date(),days=Math.max(1,Math.min(3650,Number(input.days)||30)),period=input.billing_period==="yearly"?"yearly":"monthly";
+  const expires=plan==="free"||status!=="active"?null:new Date(now.getTime()+days*86400000).toISOString();
+  const {error}=await admin.from("king_codes_subscriptions").upsert({user_id:userId,plan,status:plan==="free"?"free":status,billing_period:plan==="free"?null:period,starts_at:expires?now.toISOString():null,expires_at:expires,grace_until:expires,updated_at:now.toISOString()});
+  if(error)return reply({error:"Could not update this subscription."},500);return reply({ok:true});
+ }
+ if(input.action==="admin-update-ticket"){
+  const user=await requireAdmin(req);if(!user)return reply({error:"Administrator access required."},403);
+  const id=typeof input.id==="string"?input.id:"",status=String(input.status||""),note=typeof input.admin_note==="string"?input.admin_note.trim().slice(0,2000):"";
+  if(!/^[0-9a-f-]{36}$/i.test(id)||!["open","in_progress","resolved"].includes(status))return reply({error:"Invalid support update."},400);
+  const {error}=await admin.from("king_codes_support_tickets").update({status,admin_note:note,updated_at:new Date().toISOString()}).eq("id",id);
+  if(error)return reply({error:"Could not update this support request."},500);return reply({ok:true});
+ }
+ if(input.action==="admin-update-billing"){
+  const user=await requireAdmin(req);if(!user)return reply({error:"Administrator access required."},403);
+  const fields=["pro_monthly_ngn","pro_yearly_ngn","business_monthly_ngn","business_yearly_ngn"];
+  const patch:Record<string,unknown>={updated_at:new Date().toISOString()};
+  for(const key of fields){const n=Number(input[key]);if(!Number.isInteger(n)||n<1||n>100000000)return reply({error:"Enter valid plan prices."},400);patch[key]=n;}
+  patch.payment_enabled=input.payment_enabled===true;
+  for(const key of ["bank_name","account_name","account_number"]){const v=typeof input[key]==="string"?input[key].trim().slice(0,120):"";patch[key]=v||null;}
+  const {error}=await admin.from("king_codes_billing_config").update(patch).eq("id",true);
+  if(error)return reply({error:"Could not save billing settings."},500);return reply({ok:true});
+ }
  if(input.action==="admin-list-payments"){
   const user=await requireAdmin(req);if(!user)return reply({error:"Administrator access required."},403);
   const {data,error}=await admin.from("king_codes_payment_requests").select("id,user_id,plan,billing_period,amount,payment_reference,status,created_at").eq("status","pending").order("created_at",{ascending:true}).limit(100);
