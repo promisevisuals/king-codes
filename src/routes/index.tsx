@@ -357,10 +357,12 @@ function Home() {
         } else {
           await signUp(accountEmail.trim(), accountPassword, accountName.trim());
           setOtpPending(true); setAccountMessage("A 6-digit code has been sent to your email.");
+          toast.success("Verification code sent to your email.", { duration: 2800 });
         }
       } else {
         setSession(await signIn(accountEmail.trim(), accountPassword));
         setAccountPassword("");
+        toast.success("Welcome back! You are signed in.", { duration: 2800 });
       }
     } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Account request failed."); }
   }
