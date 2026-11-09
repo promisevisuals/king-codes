@@ -3,7 +3,7 @@ import { ArrowRight, Building2, Check, Copy, Crown, Download, Eye, EyeOff, LockK
 import { Toaster, toast } from "sonner";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, adminListPayments, adminReviewPayment, adminGetOverview, adminSetSubscription, adminUpdateTicket, adminUpdateBilling, type KCAdminOverview, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, deleteAllCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, requestPasswordReset, updatePassword, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, adminReviewPayment, adminGetOverview, adminSetSubscription, adminUpdateTicket, adminUpdateBilling, createSupportTicket, type KCAdminOverview, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, deleteAllCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, requestPasswordReset, updatePassword, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -208,6 +208,9 @@ function Home() {
   const [adminSection,setAdminSection]=useState<"overview"|"users"|"payments"|"support"|"billing">("overview");
   const [adminSearch,setAdminSearch]=useState("");
   const [adminDays,setAdminDays]=useState("30");
+  const [supportSubject,setSupportSubject]=useState("");
+  const [supportMessage,setSupportMessage]=useState("");
+  const [supportBusy,setSupportBusy]=useState(false);
   const [adminBilling,setAdminBilling]=useState({pro_monthly_ngn:2500,pro_yearly_ngn:25000,business_monthly_ngn:9500,business_yearly_ngn:95000,payment_enabled:false,bank_name:"",account_name:"",account_number:""});
   const [adminMessage, setAdminMessage] = useState("");
   const [dynamicLinks, setDynamicLinks] = useState<KCDynamicLink[]>([]);
@@ -249,7 +252,7 @@ function Home() {
       window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
       toast.info("Set a new password for your account.", { duration: 4000 });
     }
-    void getBillingConfig().then(setBillingConfig).catch((error) => setBillingMessage(error instanceof Error ? error.message : "Pricing is temporarily unavailable."));
+    void getBillingConfig().then(cfg=>{setBillingConfig(cfg);setAdminBilling({pro_monthly_ngn:cfg.pro_monthly_ngn,pro_yearly_ngn:cfg.pro_yearly_ngn,business_monthly_ngn:cfg.business_monthly_ngn,business_yearly_ngn:cfg.business_yearly_ngn,payment_enabled:cfg.payment_enabled,bank_name:cfg.bank_name||"",account_name:cfg.account_name||"",account_number:cfg.account_number||""});}).catch((error) => setBillingMessage(error instanceof Error ? error.message : "Pricing is temporarily unavailable."));
     const protectedId = new URLSearchParams(window.location.search).get("protected");
     if (protectedId) setProtectedCodeId(protectedId);
     setReady(true);
@@ -365,6 +368,13 @@ function Home() {
 
   
 
+
+  async function sendSupportRequest() {
+    setSupportBusy(true);
+    try { await createSupportTicket(supportSubject,supportMessage);setSupportSubject("");setSupportMessage("");setAccountMessage("Your support request has been sent."); }
+    catch(e){setAccountMessage(e instanceof Error?e.message:"Could not send your support request.");}
+    finally{setSupportBusy(false);}
+  }
   async function refreshAdmin() {
     setAdminBusy(true);setAdminMessage("");
     try { const data=await adminGetOverview();setAdminOverview(data);setAdminPayments(data.payments.filter(p=>p.status==="pending")); }
@@ -940,6 +950,7 @@ function Home() {
       </section> : null}
 
       {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><div className="flex items-center justify-between"><h2 className="font-semibold text-ink">Analytics · 30 days</h2><button type="button" onClick={()=>void getAnalytics(30).then(setAnalytics).catch(e=>setAccountMessage(e instanceof Error?e.message:"Analytics unavailable."))} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Refresh</button></div><div className="mt-3 grid grid-cols-4 gap-2">{["created","download","share","scan"].map(k=><div key={k} className="rounded-lg bg-paper p-3"><p className="text-lg font-bold text-ink">{analytics.filter(x=>x.event_type===k).length}</p><p className="text-xs capitalize text-mute">{k}</p></div>)}</div></section>:null}
+      {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Contact King Codes Support</h2><p className="mt-1 text-xs text-mute">Send a question or report a problem with your account.</p><input value={supportSubject} onChange={e=>setSupportSubject(e.target.value)} maxLength={120} placeholder="Subject" className="mt-3 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink"/><textarea value={supportMessage} onChange={e=>setSupportMessage(e.target.value)} maxLength={4000} rows={3} placeholder="Describe what happened…" className="mt-2 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink"/><button type="button" disabled={supportBusy||supportSubject.trim().length<3||supportMessage.trim().length<5} onClick={()=>void sendSupportRequest()} className="mt-2 w-full rounded-lg bg-accent px-3 py-3 text-sm font-semibold text-on-accent disabled:opacity-40">{supportBusy?"Sending…":"Send support request"}</button></section>:null}
       {session?.user.app_metadata?.role==="admin" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold text-ink">King Codes · Admin Control Centre</h2><p className="text-xs text-mute">Owner administration · secured server-side</p></div><button type="button" onClick={()=>void refreshAdmin()} disabled={adminBusy} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">{adminBusy?"Refreshing…":"Refresh"}</button></div>
         {adminMessage?<p className="mt-2 text-sm text-ink">{adminMessage}</p>:null}
