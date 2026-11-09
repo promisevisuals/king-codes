@@ -48,6 +48,27 @@ export async function signIn(email: string, password: string) {
   saveSession(data as KCSession);
   return data as KCSession;
 }
+export async function requestPasswordReset(email: string) {
+  const { url, key } = config();
+  const response = await fetch(`${url}/auth/v1/recover`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: key },
+    body: JSON.stringify({ email: email.trim(), redirect_to: window.location.origin }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.msg || data.message || data.error_description || "Could not send the password reset email.");
+}
+export async function updatePassword(accessToken: string, password: string) {
+  const { url, key } = config();
+  const response = await fetch(`${url}/auth/v1/user`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", apikey: key, Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ password }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.msg || data.message || data.error_description || "Could not update your password.");
+}
+
 export function signOut() { saveSession(null); }
 async function rest(path: string, init: RequestInit = {}) {
   const { url, key } = config();
