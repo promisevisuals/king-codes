@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, Building2, Check, Copy, Crown, Download, Eye, EyeOff, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
+import { Toaster, toast } from "sonner";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
 import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, deleteAllCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
@@ -163,6 +164,8 @@ function Home() {
   const [accountName, setAccountName] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
   const [accountPassword, setAccountPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [generationRequested, setGenerationRequested] = useState(false);
   const [showSavedCodes, setShowSavedCodes] = useState(false);
   const [accountMessage, setAccountMessage] = useState("");
   const [otpPending, setOtpPending] = useState(false);
@@ -281,6 +284,45 @@ function Home() {
       cancel = true;
     };
   }, [message, outputPayload, mode, showText, logoDataUrl]);
+
+  useEffect(() => {
+    if (accountMessage.trim()) {
+      const failed = /could not|failed|invalid|enter a valid|must begin|must be|unavailable|error|wrong|maximum|cannot|not found|sign in to|please choose|allow pop-ups/i.test(accountMessage);
+      (failed ? toast.error : toast.success)(accountMessage, { duration: 2800 });
+    }
+  }, [accountMessage]);
+
+  useEffect(() => {
+    if (!generationRequested) return;
+    if (dataUrl) {
+      toast.success(mode === "qr" ? "QR Code Created" : "Barcode Created", { duration: 2800 });
+      setGenerationRequested(false);
+    } else if (note) {
+      toast.error(note, { duration: 3200 });
+      setGenerationRequested(false);
+    }
+  }, [dataUrl, note, generationRequested, mode]);
+
+  async function copyGeneratedCode() {
+    if (!dataUrl) return;
+    try {
+      const blob = await (await fetch(dataUrl)).blob();
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
+        toast.success("Code copied. You can paste it now.", { duration: 2800 });
+      } else {
+        await navigator.clipboard.writeText(outputPayload ?? message);
+        toast.success("Code content copied. You can paste it now.", { duration: 2800 });
+      }
+    } catch {
+      try {
+        await navigator.clipboard.writeText(outputPayload ?? message);
+        toast.success("Code content copied. You can paste it now.", { duration: 2800 });
+      } catch {
+        toast.error("Copy is not available in this browser. Use Download instead.", { duration: 3200 });
+      }
+    }
+  }
 
   const count = lengthLabel(message, mode);
   const name = fileName(mode);
@@ -527,6 +569,7 @@ function Home() {
 
   return (
     <main className="page-safe mx-auto w-full max-w-5xl px-4 pb-10">
+      <Toaster position="top-center" theme="system" richColors duration={2800} closeButton={false} />
       <header className="mx-auto max-w-3xl pb-2 pt-3">
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -550,7 +593,7 @@ function Home() {
           {accountMode === "signup" && !otpPending ? <input value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="Full name" autoComplete="name" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent" /> : null}
           <input type="email" autoComplete="email" value={accountEmail} onChange={(e) => setAccountEmail(e.target.value)} placeholder="Email address" disabled={otpPending} className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent disabled:opacity-60" />
           {accountMode === "signup" && otpPending ? <div className="space-y-2"><p className="text-sm text-mute">Enter the 6-digit code sent to your email.</p><div className="relative flex gap-2" onClick={(e) => (e.currentTarget.querySelector("input") as HTMLInputElement | null)?.focus()}><input aria-label="6-digit email verification code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]*" maxLength={6} value={signupOtp} onChange={(e) => setSignupOtp(e.target.value.replace(/\D/g, "").slice(0,6))} className="absolute inset-0 z-10 h-full w-full opacity-[0.02]" /><div className="pointer-events-none flex w-full gap-2">{Array.from({length:6},(_,i)=><div key={i} className="flex h-12 flex-1 items-center justify-center rounded-xl border border-line bg-paper text-lg font-bold text-ink">{signupOtp[i] || ""}</div>)}</div></div><button type="button" onClick={() => { setOtpPending(false); setSignupOtp(""); setAccountMessage(""); }} className="text-sm font-semibold text-accent">Change email</button></div> : null}
-          {(!otpPending || accountMode === "signin") ? <input type="password" autoComplete={accountMode === "signin" ? "current-password" : "new-password"} value={accountPassword} onChange={(e) => setAccountPassword(e.target.value)} placeholder="Password (at least 6 characters)" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent" /> : null}
+          {(!otpPending || accountMode === "signin") ? <div className="relative"><input type={showPassword ? "text" : "password"} autoComplete={accountMode === "signin" ? "current-password" : "new-password"} value={accountPassword} onChange={(e) => setAccountPassword(e.target.value)} placeholder="Password (at least 6 characters)" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 pr-12 text-ink outline-none transition focus:border-accent" /><button type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? "Hide password" : "Show password"} title={showPassword ? "Hide password" : "Show password"} className="absolute inset-y-0 right-2 grid w-10 place-items-center rounded-lg text-mute hover:text-accent">{showPassword ? <EyeOff className="size-5" /> : <Eye className="size-5" />}</button></div> : null}
           <button type="button" onClick={() => void handleAccount()} className="min-h-12 w-full rounded-xl bg-accent font-semibold text-on-accent transition hover:opacity-90">{accountMode === "signin" ? "Sign in" : otpPending ? "Verify code" : "Send verification code"}</button>
         </div> : null}
         {session ? <div className="mt-3 space-y-2">
@@ -664,7 +707,7 @@ function Home() {
           </button>
         ) : null}
 
-        <button type="button" disabled={saving||!message.trim()||(protectOutput&&(!session||(activePlan==="free"&&session.user.app_metadata?.role!=="admin")||(mode==="qr"?pinValue.length<4:barcodePinValue.length<4)))} onClick={()=>{if(protectOutput){if(mode==="qr")void handleProtectedCode();else void handleProtectedBarcode();}else{setOutputPayload(null);setStatus("");}}} className="mt-4 min-h-12 w-full rounded-xl bg-accent px-4 font-semibold text-on-accent disabled:opacity-40">{saving?"Preparing your code…":protectOutput?"Create protected "+(mode==="qr"?"QR code":"barcode"):"Generate "+(mode==="qr"?"QR code":"barcode")}</button>
+        <button type="button" disabled={saving||!message.trim()||(protectOutput&&(!session||(activePlan==="free"&&session.user.app_metadata?.role!=="admin")||(mode==="qr"?pinValue.length<4:barcodePinValue.length<4)))} onClick={()=>{if(protectOutput){if(mode==="qr")void handleProtectedCode();else void handleProtectedBarcode();}else{setOutputPayload(null);setStatus("");setGenerationRequested(true);}}} className="mt-4 min-h-12 w-full rounded-xl bg-accent px-4 font-semibold text-on-accent disabled:opacity-40">{saving?"Preparing your code…":protectOutput?"Create protected "+(mode==="qr"?"QR code":"barcode"):"Generate "+(mode==="qr"?"QR code":"barcode")}</button>
         <div className="mt-4 text-center">
           <p id="note" className="font-semibold text-warn" role="status">
             {note}
@@ -691,6 +734,10 @@ function Home() {
 
         <div className="mt-4 flex flex-col gap-2">
           <div className="flex gap-2">
+            <ActionButton disabled={!dataUrl} onClick={() => void copyGeneratedCode()}>
+              <Copy className="size-4" aria-hidden="true" />
+              Copy code
+            </ActionButton>
             <ActionButton
               disabled={!dataUrl}
               onClick={() => {
