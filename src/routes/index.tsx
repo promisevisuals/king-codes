@@ -738,7 +738,7 @@ function Home() {
           <div className="flex gap-2">
             <ActionButton disabled={!dataUrl} onClick={() => void copyGeneratedCode()}>
               <Copy className="size-4" aria-hidden="true" />
-              Copy code
+              {mode === "qr" ? "Copy QR image" : "Copy barcode image"}
             </ActionButton>
             <ActionButton
               disabled={!dataUrl}
