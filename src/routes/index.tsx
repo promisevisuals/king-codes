@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
 import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
@@ -178,6 +178,12 @@ function Home() {
   const [barcodeLookupResult,setBarcodeLookupResult]=useState("");
   const [barcodeLookupLabel,setBarcodeLookupLabel]=useState("");
   const [barcodeLookupError,setBarcodeLookupError]=useState("");
+  const [scannerOpen,setScannerOpen]=useState(false);
+  const [scannerError,setScannerError]=useState("");
+  const [scannerResult,setScannerResult]=useState("");
+  const scannerVideoRef=useRef<HTMLVideoElement|null>(null);
+  const scannerStreamRef=useRef<MediaStream|null>(null);
+  const scannerFrameRef=useRef<number|null>(null);
   const [organisations, setOrganisations] = useState<KCOrganisation[]>([]);
   const [selectedOrg, setSelectedOrg] = useState("");
   const [employees, setEmployees] = useState<KCEmployee[]>([]);
@@ -461,6 +467,55 @@ function Home() {
     } catch(error){setAccountMessage(error instanceof Error?error.message:"Could not create protected barcode.");}
     finally{setSaving(false);}
   }
+  function stopInAppScanner(){
+    if(scannerFrameRef.current!==null)cancelAnimationFrame(scannerFrameRef.current);
+    scannerFrameRef.current=null;
+    scannerStreamRef.current?.getTracks().forEach(track=>track.stop());
+    scannerStreamRef.current=null;
+    if(scannerVideoRef.current)scannerVideoRef.current.srcObject=null;
+    setScannerOpen(false);
+  }
+  async function startInAppScanner(){
+    setScannerError("");setScannerResult("");
+    if(!navigator.mediaDevices?.getUserMedia){setScannerError("Camera access requires HTTPS and a supported browser.");return;}
+    const Detector=(window as Window & {BarcodeDetector?:new(options?:{formats:string[]})=>{detect:(source:HTMLVideoElement)=>Promise<{rawValue:string;format:string}[]>}}).BarcodeDetector;
+    if(!Detector){setScannerError("This browser does not support camera scanning. Open King Codes in the latest Chrome browser.");return;}
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+      scannerStreamRef.current=stream;setScannerOpen(true);
+      const video=scannerVideoRef.current;
+      if(!video)throw new Error("Camera preview is unavailable. Tap Scan again.");
+      video.srcObject=stream;await video.play();
+      const detector=new Detector({formats:["qr_code","code_128","code_39","ean_13","ean_8","upc_a","upc_e","itf","codabar"]});
+      const scan=async()=>{
+        if(!scannerStreamRef.current||!video||video.readyState<2){scannerFrameRef.current=requestAnimationFrame(()=>void scan());return;}
+        try{
+          const found=await detector.detect(video);
+          if(found.length){
+            const raw=found[0].rawValue.trim();
+            stopInAppScanner();
+            const protectedMatch=raw.match(/^https?:\/\/[^/]+\/s\/([0-9a-f-]{36})\/?$/i);
+            if(protectedMatch){
+              setProtectedCodeId(protectedMatch[1]);setScanPin("");setScanResult("");
+              setScannerResult("Protected QR detected. Enter its PIN below to reveal the message.");
+              setTimeout(()=>document.getElementById("protected-access")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
+            }else if(/^[0-9a-f-]{36}$/i.test(raw)){
+              setBarcodeLookupId(raw);setBarcodeLookupPin("");setBarcodeLookupResult("");setBarcodeLookupError("");
+              setScannerResult("Protected barcode detected. Enter its PIN below.");
+              setTimeout(()=>document.getElementById("protected-barcode-unlock")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
+            }else{
+              setScanLabel("Scanned content");setScanResult(raw);setScannerResult("Code scanned successfully.");
+              setTimeout(()=>document.getElementById("scan-result-panel")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
+            }
+            return;
+          }
+        }catch{/* keep scanning while the camera focuses */}
+        if(scannerStreamRef.current)scannerFrameRef.current=requestAnimationFrame(()=>void scan());
+      };
+      scannerFrameRef.current=requestAnimationFrame(()=>void scan());
+    }catch(error){stopInAppScanner();setScannerError(error instanceof Error?error.message:"Could not access the camera. Allow camera permission and try again.");}
+  }
+
   async function unlockProtectedBarcode(){
     setBarcodeLookupError("");setBarcodeLookupResult("");
     try{const result=await resolveProtectedBarcode(barcodeLookupId.trim(),barcodeLookupPin);setBarcodeLookupLabel(result.label);setBarcodeLookupResult(result.payload);}
@@ -523,6 +578,7 @@ function Home() {
         <p className="mt-2 text-sm text-mute" role="status">{accountMessage}</p>
       </section>
       <nav aria-label="Workspace navigation" className="sticky top-0 z-20 -mx-4 mt-4 flex gap-2 overflow-x-auto border-y border-line bg-paper/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-2xl sm:border">
+        <a href="#in-app-scanner" className="shrink-0 rounded-full border border-line bg-card px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-accent hover:text-accent">Scan code</a>
         <a href="#generator" className="shrink-0 rounded-full border border-line bg-card px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-accent hover:text-accent">Create code</a>
         <a href="#security" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">Format & options</a>
         <a href="#tools" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">More tools</a>
@@ -539,15 +595,23 @@ function Home() {
 
         <div className="mt-4 border-t border-line pt-3"><div className="flex items-center justify-between"><h3 className="font-semibold text-ink">Attendance report</h3><button type="button" onClick={()=>{if(selectedOrg)void getAttendanceReport(selectedOrg,new Date(Date.now()-30*86400000).toISOString().slice(0,10),new Date().toISOString().slice(0,10)).then(setAttendanceRows).catch(e=>setAccountMessage(e instanceof Error?e.message:"Report unavailable."));}} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Last 30 days</button></div><p className="mt-2 text-xs text-mute">{attendanceRows.length} records · {new Set(attendanceRows.map(x=>x.attendance_day)).size} attendance days</p>{attendanceRows.slice(0,10).map((r,i)=><div key={i} className="flex justify-between border-b border-line py-1 text-xs text-ink"><span>{r.attendance_day}</span><span>{employees.find(e=>e.id===r.employee_id)?.full_name||"Staff"} · {r.method}</span></div>)}<button type="button" disabled={!attendanceRows.length} onClick={()=>{const csv=["Date,Employee,Method",...attendanceRows.map(r=>[r.attendance_day,employees.find(e=>e.id===r.employee_id)?.full_name||r.employee_id,r.method].join(","))].join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="attendance-report.csv";a.click();URL.revokeObjectURL(a.href);}} className="mt-2 rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink disabled:opacity-40">Export CSV</button></div>      </section> : null}
 
-      {protectedCodeId ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+      {protectedCodeId ? <section id="protected-access" className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center gap-2"><LockKeyhole className="size-5 text-accent"/><h2 className="font-semibold text-ink">Protected message</h2></div>
         <p className="mt-1 text-sm text-mute">Enter the PIN shared by the person who created this QR code.</p>
         <input inputMode="numeric" maxLength={8} value={scanPin} onChange={(e) => setScanPin(e.target.value.replace(/\D/g, "").slice(0, 8))} placeholder="4–8 digit PIN" className="mt-3 min-h-11 w-full rounded-xl bg-paper px-3 text-ink" />
         <button type="button" disabled={scanPin.length < 4} onClick={() => void openProtectedCode()} className="mt-2 min-h-11 w-full rounded-xl bg-accent font-semibold text-on-accent disabled:opacity-40">Unlock message</button>
-        {scanResult ? <div className="mt-3 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-accent">{scanLabel || "Notice"}</p><p className="mt-1 whitespace-pre-wrap break-words text-ink">{scanResult}</p></div> : null}
+        {scanResult ? <div id="scan-result-panel" className="mt-3 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-accent">{scanLabel || "Notice"}</p><p className="mt-1 whitespace-pre-wrap break-words text-ink">{scanResult}</p></div> : null}
       </section> : null}
 
 
+      <section id="in-app-scanner" className="mx-auto mt-5 max-w-3xl scroll-mt-24 rounded-2xl border border-line bg-card p-5 shadow-card sm:p-6">
+        <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-accent">Scan & unlock</p><h2 className="mt-1 font-display text-xl text-ink">Scan a QR code or barcode</h2></div><span className="rounded-xl bg-paper p-3 text-accent"><LockKeyhole className="size-5"/></span></div>
+        <p className="mt-1 text-sm text-mute">Use your camera inside King Codes. Protected QR codes open their PIN screen here; protected barcodes go straight to PIN unlock.</p>
+        <div className="mt-3 flex gap-2"><button type="button" onClick={()=>void startInAppScanner()} disabled={scannerOpen} className="min-h-11 flex-1 rounded-xl bg-accent px-4 font-semibold text-on-accent disabled:opacity-40">Open camera scanner</button>{scannerOpen?<button type="button" onClick={stopInAppScanner} className="min-h-11 rounded-xl bg-paper px-4 font-semibold text-ink">Stop</button>:null}</div>
+        {scannerOpen?<video ref={scannerVideoRef} autoPlay muted playsInline className="mt-3 max-h-80 w-full rounded-xl bg-black object-cover"/>:null}
+        {scannerError?<p role="alert" className="mt-2 text-sm text-warn">{scannerError}</p>:null}
+        {scannerResult?<p role="status" className="mt-2 text-sm font-medium text-accent">{scannerResult}</p>:null}
+      </section>
       <section id="generator" className="mx-auto mt-6 max-w-3xl scroll-mt-24 rounded-2xl bg-card p-5 shadow-card sm:p-6">
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Step 1 · Content</p>
         <label htmlFor="msg" className="block font-semibold text-ink">
@@ -679,7 +743,7 @@ function Home() {
         or basic symbols). Do not put passwords or private details in a code: anyone who scans it
         can read it.
       </p>
-      <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+      <section id="protected-barcode-unlock" className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center gap-2"><LockKeyhole className="size-5 text-accent"/><h2 className="font-semibold text-ink">Unlock a protected barcode</h2></div>
         <p className="mt-1 text-sm text-mute">Scan the barcode with your phone, copy the 36-character ID it displays, then enter it here with the PIN.</p>
         <input value={barcodeLookupId} onChange={e=>setBarcodeLookupId(e.target.value.trim())} placeholder="Paste barcode ID" className="mt-3 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/>
