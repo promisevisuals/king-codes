@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, saveCode, signIn, signOut, signUp, verifySignupOtp, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -170,6 +170,12 @@ function Home() {
   const [scanPin, setScanPin] = useState("");
   const [scanResult, setScanResult] = useState("");
   const [scanLabel, setScanLabel] = useState("");
+  const [barcodePinValue,setBarcodePinValue]=useState("");
+  const [barcodeLookupId,setBarcodeLookupId]=useState("");
+  const [barcodeLookupPin,setBarcodeLookupPin]=useState("");
+  const [barcodeLookupResult,setBarcodeLookupResult]=useState("");
+  const [barcodeLookupLabel,setBarcodeLookupLabel]=useState("");
+  const [barcodeLookupError,setBarcodeLookupError]=useState("");
   const [organisations, setOrganisations] = useState<KCOrganisation[]>([]);
   const [selectedOrg, setSelectedOrg] = useState("");
   const [employees, setEmployees] = useState<KCEmployee[]>([]);
@@ -434,6 +440,21 @@ function Home() {
     finally { setSaving(false); }
   }
 
+  async function handleProtectedBarcode() {
+    if(!message.trim())return;
+    setSaving(true);setAccountMessage("");
+    try {
+      const saved=await createProtectedBarcode(saveLabel.trim()||"Protected barcode",message,barcodePinValue);
+      setMessage(saved.id);setMode("barcode");setShowText(true);setBarcodePinValue("");
+      setAccountMessage("Protected barcode created. Download it and share the PIN separately. After scanning, enter the barcode ID and PIN in the unlock tool.");
+    } catch(error){setAccountMessage(error instanceof Error?error.message:"Could not create protected barcode.");}
+    finally{setSaving(false);}
+  }
+  async function unlockProtectedBarcode(){
+    setBarcodeLookupError("");setBarcodeLookupResult("");
+    try{const result=await resolveProtectedBarcode(barcodeLookupId.trim(),barcodeLookupPin);setBarcodeLookupLabel(result.label);setBarcodeLookupResult(result.payload);}
+    catch(error){setBarcodeLookupError(error instanceof Error?error.message:"Could not unlock barcode.");}
+  }
   async function openProtectedCode() {
     setScanResult("");
     try {
@@ -490,8 +511,14 @@ function Home() {
         </div> : null}
         <p className="mt-2 text-sm text-mute" role="status">{accountMessage}</p>
       </section>
+      <nav aria-label="Workspace navigation" className="sticky top-0 z-20 -mx-4 mt-3 flex gap-2 overflow-x-auto border-y border-line bg-paper/95 px-4 py-2 backdrop-blur">
+        <a href="#generator" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">Create code</a>
+        <a href="#security" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">PIN & security</a>
+        <a href="#tools" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">More tools</a>
+        <a href="#business-tools" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">Business</a>
+      </nav>
 
-      {session && (activePlan === "business" || session.user.app_metadata?.role === "admin") ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+      {session && (activePlan === "business" || session.user.app_metadata?.role === "admin") ? <section id="business-tools" className="mt-4 scroll-mt-20 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center gap-2"><Building2 className="size-5 text-accent"/><h2 className="font-display text-xl text-ink">Business attendance</h2></div>
         <p className="mt-1 text-sm text-mute">Create a workspace, register staff and record daily attendance.</p>
         {organisations.length ? <select value={selectedOrg} onChange={(e) => setSelectedOrg(e.target.value)} className="mt-3 min-h-11 w-full rounded-lg bg-paper px-3 text-ink">{organisations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select> : null}
@@ -510,7 +537,7 @@ function Home() {
       </section> : null}
 
       {activePlan !== "free" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR</h2><p className="mt-1 text-xs text-mute">Choose a PNG, JPG or WebP logo (maximum 2 MB). It will appear in the QR preview below before you download.</p><label className="mt-3 flex min-h-12 cursor-pointer items-center justify-center rounded-xl border border-dashed border-line bg-paper px-3 text-sm font-semibold text-ink">{logoDataUrl ? "Change logo" : "Upload logo"}<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024){setAccountMessage("Logo must be 2MB or smaller.");e.target.value="";return;}if(!["image/png","image/jpeg","image/webp"].includes(file.type)){setAccountMessage("Please choose a PNG, JPG or WebP image.");e.target.value="";return;}const reader=new FileReader();reader.onload=()=>{setLogoDataUrl(String(reader.result));setAccountMessage("Logo uploaded. The QR preview is updating.");};reader.readAsDataURL(file);}}/></label>{logoDataUrl?<div className="mt-3 rounded-xl border border-line bg-paper p-3"><p className="text-xs font-bold uppercase tracking-wide text-mute">Uploaded logo preview</p><img src={logoDataUrl} alt="Selected logo preview" className="mx-auto mt-2 size-24 rounded-lg bg-white object-contain p-2"/><button type="button" onClick={()=>setLogoDataUrl(null)} className="mt-2 w-full rounded-lg bg-card px-3 py-2 text-sm font-semibold text-accent">Remove logo</button></div>:null}</section> : <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR · Pro</h2><p className="mt-1 text-sm text-mute">Logo branding is available with an active Pro or Business subscription.</p></section>}
-      <section className="mt-5 rounded-2xl bg-card p-4 shadow-card">
+      <section id="generator" className="mt-5 scroll-mt-20 rounded-2xl bg-card p-4 shadow-card">
         <label htmlFor="msg" className="block font-semibold text-ink">
           Your message
         </label>
@@ -529,6 +556,16 @@ function Home() {
         </p>
       </section>
 
+      {session && activePlan !== "free" ? <section className="mt-3 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-center gap-2"><LockKeyhole className="size-5 text-accent"/><h2 className="font-semibold text-ink">Protect this message</h2></div>
+        <p className="mt-1 text-xs text-mute">Choose a 4–8 digit PIN. The content stays private until the recipient unlocks it.</p>
+        <input inputMode="numeric" autoComplete="new-password" maxLength={8} value={pinValue} onChange={e=>setPinValue(e.target.value.replace(/\D/g,"").slice(0,8))} placeholder="Choose a 4–8 digit PIN" className="mt-3 min-h-11 w-full rounded-xl bg-paper px-3 text-ink"/>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <button type="button" disabled={saving||pinValue.length<4||!message.trim()} onClick={()=>void handleProtectedCode()} className="min-h-11 rounded-xl bg-accent px-2 text-sm font-semibold text-on-accent disabled:opacity-40">Lock as QR</button>
+          <button type="button" disabled={saving||pinValue.length<4||!message.trim()||message.length>4000} onClick={()=>void handleProtectedBarcode()} className="min-h-11 rounded-xl bg-paper px-2 text-sm font-semibold text-ink disabled:opacity-40">Lock as barcode</button>
+        </div>
+        <p className="mt-2 text-xs text-mute">For protected barcodes, the scanner reads a code ID. Recipients enter that ID and PIN in the unlock tool.</p>
+      </section> : null}
       <section className="mt-4 rounded-2xl bg-card p-4 shadow-card">
         <div className="grid grid-cols-2 gap-2" role="group" aria-label="Code type">
           <ModeButton pressed={mode === "qr"} onClick={() => setMode("qr")}>
@@ -627,8 +664,17 @@ function Home() {
         or basic symbols). Do not put passwords or private details in a code: anyone who scans it
         can read it.
       </p>
+      <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-center gap-2"><LockKeyhole className="size-5 text-accent"/><h2 className="font-semibold text-ink">Unlock a protected barcode</h2></div>
+        <p className="mt-1 text-sm text-mute">Scan the barcode with your phone, copy the 36-character ID it displays, then enter it here with the PIN.</p>
+        <input value={barcodeLookupId} onChange={e=>setBarcodeLookupId(e.target.value.trim())} placeholder="Paste barcode ID" className="mt-3 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/>
+        <input value={barcodeLookupPin} onChange={e=>setBarcodeLookupPin(e.target.value.replace(/\D/g,"").slice(0,8))} inputMode="numeric" maxLength={8} placeholder="Enter 4–8 digit PIN" className="mt-2 min-h-11 w-full rounded-lg bg-paper px-3 text-sm text-ink"/>
+        <button type="button" disabled={!barcodeLookupId.trim()||barcodeLookupPin.length<4} onClick={()=>void unlockProtectedBarcode()} className="mt-2 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent disabled:opacity-40">Unlock barcode</button>
+        {barcodeLookupError?<p role="alert" className="mt-2 text-sm text-warn">{barcodeLookupError}</p>:null}
+        {barcodeLookupResult?<div className="mt-3 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-accent">{barcodeLookupLabel}</p><p className="mt-1 whitespace-pre-wrap break-words text-ink">{barcodeLookupResult}</p></div>:null}
+      </section>
 
-      <section className="mt-5 rounded-2xl border border-line bg-card p-4 shadow-card">
+      <section id="security" className="mt-5 scroll-mt-20 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Unlock more</p>
@@ -643,11 +689,6 @@ function Home() {
           <PremiumTile icon={<ShieldCheck className="size-4" />} title="Secure sharing" detail="Private code destinations" onClick={() => setUpgradeFeature("Secure sharing")} />
           <PremiumTile icon={<Building2 className="size-4" />} title="Business tools" detail="Attendance and reports" onClick={() => setUpgradeFeature("Business tools")} />
         </div>
-        {session && (activePlan === "pro" || activePlan === "business") ? <div className="mt-4 rounded-xl border border-line bg-paper p-3">
-          <p className="font-semibold text-ink">Create a PIN-protected QR</p><p className="mt-1 text-xs text-mute">Your message is stored behind a secure PIN screen. Share the PIN separately from the QR.</p>
-          <input inputMode="numeric" maxLength={8} value={pinValue} onChange={(e) => setPinValue(e.target.value.replace(/\D/g, "").slice(0, 8))} placeholder="Choose a 4–8 digit PIN" className="mt-2 min-h-11 w-full rounded-lg bg-card px-3 text-ink" />
-          <button type="button" disabled={saving || pinValue.length < 4 || !message.trim()} onClick={() => void handleProtectedCode()} className="mt-2 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent disabled:opacity-40">Create protected QR</button>
-        </div> : session ? <button type="button" onClick={() => setUpgradeFeature("PIN-protected codes")} className="mt-4 min-h-11 w-full rounded-xl border border-line bg-paper font-semibold text-accent">PIN protection is a Pro feature · Upgrade</button> : null}
         <button type="button" onClick={() => setUpgradeFeature("King Codes Pro and Business plans")} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 font-semibold text-on-accent">
           Explore Pro & Business <ArrowRight className="size-4" />
         </button>
@@ -667,7 +708,7 @@ function Home() {
 
       {session && activePlan === "free" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-display text-xl text-ink">Business attendance</h2><p className="mt-1 text-sm text-mute">Staff registration and attendance are included in the Business plan (up to 50 employees).</p><p className="mt-2 font-semibold text-accent">₦{billingConfig?.business_monthly_ngn.toLocaleString("en-NG") ?? "9,500"} / month · ₦{billingConfig?.business_yearly_ngn.toLocaleString("en-NG") ?? "95,000"} / year</p><button type="button" onClick={() => setUpgradeFeature("Business attendance and staff management")} className="mt-3 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent">View Business plan</button></section> : null}
 
-      {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+      {session ? <section id="tools" className="mt-4 scroll-mt-20 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center gap-2"><Sparkles className="size-5 text-accent"/><h2 className="font-display text-xl text-ink">Bulk QR generator</h2><span className="rounded-full bg-paper px-2 py-1 text-xs font-bold text-accent">PRO</span></div>
         <p className="mt-1 text-sm text-mute">Paste CSV data or upload a .csv file. Use two columns: Label and Payload. Generate up to 100 QR codes in one batch.</p>
         <label className="mt-3 flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-dashed border-line bg-paper px-3 text-sm font-semibold text-ink">Upload CSV<input type="file" accept=".csv,text/csv" className="sr-only" onChange={e=>{const file=e.target.files?.[0];if(!file)return;const reader=new FileReader();reader.onload=()=>setBulkCsv(String(reader.result||""));reader.readAsText(file);e.target.value="";}}/></label>
