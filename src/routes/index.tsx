@@ -488,21 +488,21 @@ function Home() {
   }
 
   return (
-    <main className="page-safe mx-auto w-full max-w-lg px-4">
-      <header>
+    <main className="page-safe mx-auto w-full max-w-5xl px-4 pb-10">
+      <header className="mx-auto max-w-3xl pb-2 pt-3">
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.22em] text-accent">Scan · Share · Connect</p>
-            <h1 className="mt-1 font-display text-4xl text-balance text-accent">King Codes</h1>
+            <h1 className="mt-1 font-display text-4xl tracking-tight text-balance text-accent sm:text-5xl">King Codes</h1>
           </div>
-          <span className="rounded-full border border-line bg-card px-3 py-1.5 text-xs font-bold text-accent">{activePlan.toUpperCase()} PLAN</span>
+          <span className="text-xs font-medium text-mute">{session ? "Your workspace" : "QR & barcode studio"}</span>
         </div>
-        <p className="mt-2 text-pretty text-mute">
+        <p className="mt-2 max-w-2xl text-pretty text-mute">
           Create QR codes and barcodes for everyday life, communities and businesses.
         </p>
       </header>
 
-      <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+      <section className="mx-auto mt-5 max-w-3xl rounded-2xl border border-line bg-card p-4 shadow-card sm:p-5">
         <div className="flex items-center justify-between gap-3">
           <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Your workspace</p><p className="mt-1 font-semibold text-ink">{session ? session.user.email : "Save your codes across devices"}</p></div>
           {session ? <button type="button" onClick={() => { signOut(); setSession(null); setAccountMessage("Signed out."); }} className="rounded-lg bg-paper px-3 py-2 text-sm font-semibold text-ink">Sign out</button> : <button type="button" onClick={() => setAccountOpen((v) => !v)} className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-on-accent">{accountOpen ? "Close" : "Sign in / Join"}</button>}
@@ -522,14 +522,14 @@ function Home() {
         </div> : null}
         <p className="mt-2 text-sm text-mute" role="status">{accountMessage}</p>
       </section>
-      <nav aria-label="Workspace navigation" className="sticky top-0 z-20 -mx-4 mt-3 flex gap-2 overflow-x-auto border-y border-line bg-paper/95 px-4 py-2 backdrop-blur">
-        <a href="#generator" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">Create code</a>
+      <nav aria-label="Workspace navigation" className="sticky top-0 z-20 -mx-4 mt-4 flex gap-2 overflow-x-auto border-y border-line bg-paper/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-2xl sm:border">
+        <a href="#generator" className="shrink-0 rounded-full border border-line bg-card px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-accent hover:text-accent">Create code</a>
         <a href="#security" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">Format & options</a>
         <a href="#tools" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">More tools</a>
         <a href="#business-tools" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">Business</a>
       </nav>
 
-      {session && (activePlan === "business" || session.user.app_metadata?.role === "admin") ? <section id="business-tools" className="mt-4 scroll-mt-20 rounded-2xl border border-line bg-card p-4 shadow-card">
+      {session && (activePlan === "business" || session.user.app_metadata?.role === "admin") ? <section id="business-tools" className="mx-auto mt-5 max-w-4xl scroll-mt-24 rounded-2xl border border-line bg-card p-5 shadow-card sm:p-6">
         <div className="flex items-center gap-2"><Building2 className="size-5 text-accent"/><h2 className="font-display text-xl text-ink">Business attendance</h2></div>
         <p className="mt-1 text-sm text-mute">Create a workspace, register staff and record daily attendance.</p>
         {organisations.length ? <select value={selectedOrg} onChange={(e) => setSelectedOrg(e.target.value)} className="mt-3 min-h-11 w-full rounded-lg bg-paper px-3 text-ink">{organisations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select> : null}
@@ -548,7 +548,7 @@ function Home() {
       </section> : null}
 
 
-      <section id="generator" className="mt-5 scroll-mt-20 rounded-2xl bg-card p-4 shadow-card">
+      <section id="generator" className="mx-auto mt-6 max-w-3xl scroll-mt-24 rounded-2xl bg-card p-5 shadow-card sm:p-6">
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Step 1 · Content</p>
         <label htmlFor="msg" className="block font-semibold text-ink">
           Your message
@@ -569,7 +569,7 @@ function Home() {
         </p>
       </section>
 
-      <section id="security" className="mt-3 scroll-mt-20 rounded-2xl bg-card p-4 shadow-card">
+      <section id="security" className="mx-auto mt-4 max-w-3xl scroll-mt-24 rounded-2xl bg-card p-5 shadow-card sm:p-6">
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Step 2 · Format & options</p>
         <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Code type">
           <ModeButton pressed={mode === "qr"} onClick={() => setMode("qr")}>
@@ -689,7 +689,7 @@ function Home() {
         {barcodeLookupResult?<div className="mt-3 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-accent">{barcodeLookupLabel}</p><p className="mt-1 whitespace-pre-wrap break-words text-ink">{barcodeLookupResult}</p></div>:null}
       </section>
 
-      <section className="mt-5 rounded-2xl border border-line bg-card p-4 shadow-card">
+      {activePlan === "free" ? <div className="mx-auto mt-6 max-w-4xl">{<section className="mt-5 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Unlock more</p>
@@ -719,9 +719,7 @@ function Home() {
             <p className="mt-2 text-xs text-mute">After payment verification, subscriptions run for 30 or 365 days. A 3-day grace period applies after expiry.</p>
           </> : <p className="mt-2 text-sm text-mute">{billingMessage || "Loading approved plan prices…"}</p>}
         </details>
-      </section>
-
-      {session && activePlan === "free" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-display text-xl text-ink">Business attendance</h2><p className="mt-1 text-sm text-mute">Staff registration and attendance are included in the Business plan (up to 50 employees).</p><p className="mt-2 font-semibold text-accent">₦{billingConfig?.business_monthly_ngn.toLocaleString("en-NG") ?? "9,500"} / month · ₦{billingConfig?.business_yearly_ngn.toLocaleString("en-NG") ?? "95,000"} / year</p><button type="button" onClick={() => setUpgradeFeature("Business attendance and staff management")} className="mt-3 min-h-11 w-full rounded-lg bg-accent font-semibold text-on-accent">View Business plan</button></section> : null}
+      </section>}</div> : null}
 
       {session ? <section id="tools" className="mt-4 scroll-mt-20 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center gap-2"><Sparkles className="size-5 text-accent"/><h2 className="font-display text-xl text-ink">Bulk QR generator</h2><span className="rounded-full bg-paper px-2 py-1 text-xs font-bold text-accent">PRO</span></div>
