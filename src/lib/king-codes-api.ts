@@ -194,7 +194,11 @@ export async function getBillingConfig(): Promise<KCBillingConfig> {
   return data as KCBillingConfig;
 }
 export async function submitPayment(plan: "pro" | "business", billingPeriod:"monthly"|"yearly", amount: number, reference: string) {
-  return await rest("king_codes_payment_requests?select=id,plan,billing_period,amount,payment_reference,status,created_at", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ plan, billing_period:billingPeriod, amount, payment_reference: reference.trim() }) });
+  const session=getSession(); if(!session) throw new Error("Sign in to submit a payment request.");
+  if(!GATEWAY) throw new Error("King Codes payment service is unavailable.");
+  const {key}=config();
+  const response=await fetch(GATEWAY,{method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:`Bearer ${session.access_token}`},body:JSON.stringify({action:"submit-payment",plan,billing_period:billingPeriod,amount,reference:reference.trim()})});
+  const data=await response.json(); if(!response.ok) throw new Error(data.error||"Could not submit your payment request."); return data;
 }
 
 export type KCPaymentRequest = {id:string;user_id:string;plan:"pro"|"business";billing_period:"monthly"|"yearly";amount:number;payment_reference:string;status:string;created_at:string};
