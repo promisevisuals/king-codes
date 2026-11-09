@@ -556,7 +556,7 @@ function Home() {
         </p>
       </section>
 
-      {session && activePlan !== "free" ? <section className="mt-3 rounded-2xl border border-line bg-card p-4 shadow-card">
+      {session && activePlan !== "free" ? <section id="security" className="mt-3 scroll-mt-20 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-center gap-2"><LockKeyhole className="size-5 text-accent"/><h2 className="font-semibold text-ink">Protect this message</h2></div>
         <p className="mt-1 text-xs text-mute">Choose a 4–8 digit PIN. The content stays private until the recipient unlocks it.</p>
         <input inputMode="numeric" autoComplete="new-password" maxLength={8} value={pinValue} onChange={e=>setPinValue(e.target.value.replace(/\D/g,"").slice(0,8))} placeholder="Choose a 4–8 digit PIN" className="mt-3 min-h-11 w-full rounded-xl bg-paper px-3 text-ink"/>
@@ -674,7 +674,7 @@ function Home() {
         {barcodeLookupResult?<div className="mt-3 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-accent">{barcodeLookupLabel}</p><p className="mt-1 whitespace-pre-wrap break-words text-ink">{barcodeLookupResult}</p></div>:null}
       </section>
 
-      <section id="security" className="mt-5 scroll-mt-20 rounded-2xl border border-line bg-card p-4 shadow-card">
+      <section className="mt-5 rounded-2xl border border-line bg-card p-4 shadow-card">
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Unlock more</p>
