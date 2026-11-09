@@ -145,6 +145,8 @@ function isInstalled(): boolean {
 
 function Home() {
   const [message, setMessage] = useState("");
+  const [outputPayload,setOutputPayload] = useState<string | null>(null);
+  const [protectOutput,setProtectOutput] = useState(false);
   const [mode, setMode] = useState<Mode>("qr");
   const [showText, setShowText] = useState(false);
   const [ready, setReady] = useState(false);
@@ -230,13 +232,14 @@ function Home() {
   }, [message, mode, showText, ready]);
 
   useEffect(() => {
-    if (!message.trim()) {
+    const payloadToRender = outputPayload ?? message;
+    if (!payloadToRender.trim()) {
       setDataUrl(null);
       setNote("");
       return;
     }
     if (mode === "barcode") {
-      const blocked = barcodeBlockReason(message);
+      const blocked = barcodeBlockReason(payloadToRender);
       if (blocked) {
         setDataUrl(null);
         setNote(blocked);
@@ -248,7 +251,7 @@ function Home() {
       try {
         const maker = await import("@/lib/make-code");
         const url =
-          mode === "qr" ? (logoDataUrl ? await maker.makeQrWithLogo(message, logoDataUrl) : await maker.makeQr(message)) : maker.makeBarcode(message, showText);
+          mode === "qr" ? (logoDataUrl ? await maker.makeQrWithLogo(payloadToRender, logoDataUrl) : await maker.makeQr(payloadToRender)) : maker.makeBarcode(payloadToRender, showText);
         if (!cancel) {
           setDataUrl(url);
           setNote("");
@@ -266,7 +269,7 @@ function Home() {
     return () => {
       cancel = true;
     };
-  }, [message, mode, showText, logoDataUrl]);
+  }, [message, outputPayload, mode, showText, logoDataUrl]);
 
   const count = lengthLabel(message, mode);
   const name = fileName(mode);
@@ -328,7 +331,7 @@ function Home() {
     const clean=(v:string)=>v.replace(/[\\n\\r;,]/g," ").trim();
     const vcard=["BEGIN:VCARD","VERSION:3.0",`FN:${clean(cardName)}`,cardCompany.trim()?`ORG:${clean(cardCompany)}`:"",cardTitle.trim()?`TITLE:${clean(cardTitle)}`:"",cardPhone.trim()?`TEL;TYPE=CELL:${clean(cardPhone)}`:"",cardEmail.trim()?`EMAIL:${clean(cardEmail)}`:"",cardWebsite.trim()?`URL:${clean(cardWebsite)}`:"","END:VCARD"].filter(Boolean).join("\\n");
     setCardBusy(true);setAccountMessage("");
-    try{const maker=await import("@/lib/make-code");const image=await maker.makeQr(vcard);const saved=await saveCode(`${cardName.trim()} · Business card`,"qr",vcard);setSavedCodes(items=>[saved,...items]);setMessage(vcard);setMode("qr");setDataUrl(image);setAccountMessage("Digital business card created and saved. Scan to add the contact.");void logAnalytics("created",saved.id,{source:"digital_business_card"});}
+    try{const maker=await import("@/lib/make-code");const image=await maker.makeQr(vcard);const saved=await saveCode(`${cardName.trim()} · Business card`,"qr",vcard);setSavedCodes(items=>[saved,...items]);setMessage(vcard);setOutputPayload(null);setMode("qr");setDataUrl(image);setAccountMessage("Digital business card created and saved. Scan to add the contact.");void logAnalytics("created",saved.id,{source:"digital_business_card"});}
     catch(error){setAccountMessage(error instanceof Error?error.message:"Could not create business card QR.");}finally{setCardBusy(false);}
   }
 
@@ -435,7 +438,7 @@ function Home() {
     try {
       const saved = await createProtectedCode(saveLabel.trim() || "Protected code", message, pinValue);
       const link = `${window.location.origin}/s/${saved.id}`;
-      setMessage(link); setMode("qr"); setAccountMessage("Protected QR created. Download the QR code and share it with the PIN separately."); setPinValue("");
+      setOutputPayload(link); setMode("qr"); setAccountMessage("Protected QR ready. Your original message is unchanged. Download the QR and share the PIN separately."); setPinValue("");
     } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Could not create protected code."); }
     finally { setSaving(false); }
   }
@@ -445,8 +448,8 @@ function Home() {
     setSaving(true);setAccountMessage("");
     try {
       const saved=await createProtectedBarcode(saveLabel.trim()||"Protected barcode",message,barcodePinValue);
-      setMessage(saved.id);setMode("barcode");setShowText(true);setBarcodePinValue("");
-      setAccountMessage("Protected barcode created. Download it and share the PIN separately. After scanning, enter the barcode ID and PIN in the unlock tool.");
+      setOutputPayload(saved.id);setMode("barcode");setShowText(true);setBarcodePinValue("");
+      setAccountMessage("Protected barcode ready. Your original message is unchanged. Download it and share the PIN separately.");
     } catch(error){setAccountMessage(error instanceof Error?error.message:"Could not create protected barcode.");}
     finally{setSaving(false);}
   }
@@ -507,13 +510,13 @@ function Home() {
         {session ? <div className="mt-3 space-y-2">
           <div className="flex gap-2"><input value={saveLabel} onChange={(e) => setSaveLabel(e.target.value)} placeholder="Code name" className="min-h-10 min-w-0 flex-1 rounded-lg bg-paper px-3 text-sm text-ink" /><button type="button" disabled={!message.trim() || saving} onClick={() => void handleSaveCode()} className="rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">Save code</button></div>
           <p className="text-xs font-semibold text-mute">SAVED CODES · {savedCodes.length}</p>
-          {savedCodes.slice(0, 5).map((code) => <button key={code.id} type="button" onClick={() => { setMessage(code.code_type === "protected" ? `${window.location.origin}/s/${code.id}` : code.code_type === "protected_barcode" ? code.id : code.payload); setMode(code.code_type === "barcode" || code.code_type === "protected_barcode" ? "barcode" : "qr"); }} className="flex w-full items-center justify-between rounded-lg bg-paper px-3 py-2 text-left text-sm text-ink"><span className="truncate">{code.label}</span><span className="text-xs text-mute">{code.code_type}</span></button>)}
+          {savedCodes.slice(0, 5).map((code) => <button key={code.id} type="button" onClick={() => { setMessage(code.payload); setOutputPayload(code.code_type === "protected" ? `${window.location.origin}/s/${code.id}` : code.code_type === "protected_barcode" ? code.id : null); setMode(code.code_type === "barcode" || code.code_type === "protected_barcode" ? "barcode" : "qr"); }} className="flex w-full items-center justify-between rounded-lg bg-paper px-3 py-2 text-left text-sm text-ink"><span className="truncate">{code.label}</span><span className="text-xs text-mute">{code.code_type}</span></button>)}
         </div> : null}
         <p className="mt-2 text-sm text-mute" role="status">{accountMessage}</p>
       </section>
       <nav aria-label="Workspace navigation" className="sticky top-0 z-20 -mx-4 mt-3 flex gap-2 overflow-x-auto border-y border-line bg-paper/95 px-4 py-2 backdrop-blur">
         <a href="#generator" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">Create code</a>
-        <a href="#security" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">PIN & security</a>
+        <a href="#security" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">Format & options</a>
         <a href="#tools" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">More tools</a>
         <a href="#business-tools" className="shrink-0 rounded-full bg-card px-3 py-2 text-xs font-semibold text-ink">Business</a>
       </nav>
@@ -536,8 +539,9 @@ function Home() {
         {scanResult ? <div className="mt-3 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-accent">{scanLabel || "Notice"}</p><p className="mt-1 whitespace-pre-wrap break-words text-ink">{scanResult}</p></div> : null}
       </section> : null}
 
-      {activePlan !== "free" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR</h2><p className="mt-1 text-xs text-mute">Choose a PNG, JPG or WebP logo (maximum 2 MB). It will appear in the QR preview below before you download.</p><label className="mt-3 flex min-h-12 cursor-pointer items-center justify-center rounded-xl border border-dashed border-line bg-paper px-3 text-sm font-semibold text-ink">{logoDataUrl ? "Change logo" : "Upload logo"}<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024){setAccountMessage("Logo must be 2MB or smaller.");e.target.value="";return;}if(!["image/png","image/jpeg","image/webp"].includes(file.type)){setAccountMessage("Please choose a PNG, JPG or WebP image.");e.target.value="";return;}const reader=new FileReader();reader.onload=()=>{setLogoDataUrl(String(reader.result));setAccountMessage("Logo uploaded. The QR preview is updating.");};reader.readAsDataURL(file);}}/></label>{logoDataUrl?<div className="mt-3 rounded-xl border border-line bg-paper p-3"><p className="text-xs font-bold uppercase tracking-wide text-mute">Uploaded logo preview</p><img src={logoDataUrl} alt="Selected logo preview" className="mx-auto mt-2 size-24 rounded-lg bg-white object-contain p-2"/><button type="button" onClick={()=>setLogoDataUrl(null)} className="mt-2 w-full rounded-lg bg-card px-3 py-2 text-sm font-semibold text-accent">Remove logo</button></div>:null}</section> : <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR · Pro</h2><p className="mt-1 text-sm text-mute">Logo branding is available with an active Pro or Business subscription.</p></section>}
+
       <section id="generator" className="mt-5 scroll-mt-20 rounded-2xl bg-card p-4 shadow-card">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Step 1 · Content</p>
         <label htmlFor="msg" className="block font-semibold text-ink">
           Your message
         </label>
@@ -546,6 +550,7 @@ function Home() {
           value={message}
           onChange={(event) => {
             setStatus("");
+            setOutputPayload(null);
             setMessage(event.target.value);
           }}
           placeholder="Type or paste your message here"
@@ -556,18 +561,9 @@ function Home() {
         </p>
       </section>
 
-      {session && activePlan !== "free" ? <section id="security" className="mt-3 scroll-mt-20 rounded-2xl border border-line bg-card p-4 shadow-card">
-        <div className="flex items-center gap-2"><LockKeyhole className="size-5 text-accent"/><h2 className="font-semibold text-ink">Protect this message</h2></div>
-        <p className="mt-1 text-xs text-mute">Choose a 4–8 digit PIN. The content stays private until the recipient unlocks it.</p>
-        <input inputMode="numeric" autoComplete="new-password" maxLength={8} value={pinValue} onChange={e=>setPinValue(e.target.value.replace(/\D/g,"").slice(0,8))} placeholder="Choose a 4–8 digit PIN" className="mt-3 min-h-11 w-full rounded-xl bg-paper px-3 text-ink"/>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          <button type="button" disabled={saving||pinValue.length<4||!message.trim()} onClick={()=>void handleProtectedCode()} className="min-h-11 rounded-xl bg-accent px-2 text-sm font-semibold text-on-accent disabled:opacity-40">Lock as QR</button>
-          <button type="button" disabled={saving||pinValue.length<4||!message.trim()||message.length>4000} onClick={()=>void handleProtectedBarcode()} className="min-h-11 rounded-xl bg-paper px-2 text-sm font-semibold text-ink disabled:opacity-40">Lock as barcode</button>
-        </div>
-        <p className="mt-2 text-xs text-mute">For protected barcodes, the scanner reads a code ID. Recipients enter that ID and PIN in the unlock tool.</p>
-      </section> : null}
-      <section className="mt-4 rounded-2xl bg-card p-4 shadow-card">
-        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Code type">
+      <section id="security" className="mt-3 scroll-mt-20 rounded-2xl bg-card p-4 shadow-card">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Step 2 · Format & options</p>
+        <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Code type">
           <ModeButton pressed={mode === "qr"} onClick={() => setMode("qr")}>
             QR code
           </ModeButton>
@@ -576,6 +572,16 @@ function Home() {
           </ModeButton>
         </div>
 
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button type="button" onClick={()=>{setProtectOutput(false);setOutputPayload(null);}} aria-pressed={!protectOutput} className={`min-h-11 rounded-xl border px-3 text-sm font-semibold ${!protectOutput?"border-accent bg-accent text-on-accent":"border-line bg-paper text-ink"}`}>Standard code</button>
+          <button type="button" onClick={()=>{if(activePlan==="free"&&session?.user.app_metadata?.role!=="admin"){setUpgradeFeature("PIN-protected codes");return;}if(!session){setAccountOpen(true);setAccountMessage("Sign in to use PIN protection.");return;}setProtectOutput(true);}} aria-pressed={protectOutput} className={`min-h-11 rounded-xl border px-3 text-sm font-semibold ${protectOutput?"border-accent bg-accent text-on-accent":"border-line bg-paper text-ink"}`}>PIN protected · Pro</button>
+        </div>
+        {protectOutput ? <div className="mt-3 rounded-xl border border-line bg-paper p-3">
+          <label className="block text-sm font-semibold text-ink">Choose a 4–8 digit PIN</label>
+          <input inputMode="numeric" autoComplete="new-password" maxLength={8} value={mode==="barcode"?barcodePinValue:pinValue} onChange={e=>{const v=e.target.value.replace(/\D/g,"").slice(0,8);if(mode==="barcode")setBarcodePinValue(v);else setPinValue(v);}} placeholder="Enter PIN" className="mt-2 min-h-11 w-full rounded-lg bg-card px-3 text-ink"/>
+          <p className="mt-2 text-xs text-mute">Your original message stays in place. Share the PIN separately from the code.</p>
+        </div>:null}
+              {activePlan !== "free" ? <section className="mt-4 rounded-xl border border-line bg-paper p-3"><h2 className="font-semibold text-ink">Logo-centred QR</h2><p className="mt-1 text-xs text-mute">Choose a PNG, JPG or WebP logo (maximum 2 MB). It will appear in the QR preview below before you download.</p><label className="mt-3 flex min-h-12 cursor-pointer items-center justify-center rounded-xl border border-dashed border-line bg-paper px-3 text-sm font-semibold text-ink">{logoDataUrl ? "Change logo" : "Upload logo"}<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2*1024*1024){setAccountMessage("Logo must be 2MB or smaller.");e.target.value="";return;}if(!["image/png","image/jpeg","image/webp"].includes(file.type)){setAccountMessage("Please choose a PNG, JPG or WebP image.");e.target.value="";return;}const reader=new FileReader();reader.onload=()=>{setLogoDataUrl(String(reader.result));setAccountMessage("Logo uploaded. The QR preview is updating.");};reader.readAsDataURL(file);}}/></label>{logoDataUrl?<div className="mt-3 rounded-xl border border-line bg-paper p-3"><p className="text-xs font-bold uppercase tracking-wide text-mute">Uploaded logo preview</p><img src={logoDataUrl} alt="Selected logo preview" className="mx-auto mt-2 size-24 rounded-lg bg-white object-contain p-2"/><button type="button" onClick={()=>setLogoDataUrl(null)} className="mt-2 w-full rounded-lg bg-card px-3 py-2 text-sm font-semibold text-accent">Remove logo</button></div>:null}</section> : <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Logo-centred QR · Pro</h2><p className="mt-1 text-sm text-mute">Logo branding is available with an active Pro or Business subscription.</p></section>}
         {mode === "barcode" ? (
           <button
             type="button"
@@ -595,6 +601,7 @@ function Home() {
           </button>
         ) : null}
 
+        <button type="button" disabled={saving||!message.trim()||(protectOutput&&(!session||(activePlan==="free"&&session.user.app_metadata?.role!=="admin")||(mode==="qr"?pinValue.length<4:barcodePinValue.length<4)))} onClick={()=>{if(protectOutput){if(mode==="qr")void handleProtectedCode();else void handleProtectedBarcode();}else{setOutputPayload(null);setStatus("");}}} className="mt-4 min-h-12 w-full rounded-xl bg-accent px-4 font-semibold text-on-accent disabled:opacity-40">{saving?"Preparing your code…":protectOutput?"Create protected "+(mode==="qr"?"QR code":"barcode"):"Generate "+(mode==="qr"?"QR code":"barcode")}</button>
         <div className="mt-4 text-center">
           <p id="note" className="font-semibold text-warn" role="status">
             {note}
