@@ -3,7 +3,7 @@ import { ArrowRight, Building2, Check, Copy, Crown, Download, Eye, EyeOff, LockK
 import { Toaster, toast } from "sonner";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, deleteAllCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, requestPasswordReset, updatePassword, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, adminListPayments, adminReviewPayment, adminGetOverview, adminSetSubscription, adminUpdateTicket, adminUpdateBilling, type KCAdminOverview, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, deleteAllCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, requestPasswordReset, updatePassword, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -203,6 +203,12 @@ function Home() {
   const [analytics, setAnalytics] = useState<{event_type:string;occurred_at:string}[]>([]);
   const [attendanceRows, setAttendanceRows] = useState<{attendance_day:string;employee_id:string;method:string}[]>([]);
   const [adminPayments, setAdminPayments] = useState<KCPaymentRequest[]>([]);
+  const [adminOverview,setAdminOverview]=useState<KCAdminOverview|null>(null);
+  const [adminBusy,setAdminBusy]=useState(false);
+  const [adminSection,setAdminSection]=useState<"overview"|"users"|"payments"|"support"|"billing">("overview");
+  const [adminSearch,setAdminSearch]=useState("");
+  const [adminDays,setAdminDays]=useState("30");
+  const [adminBilling,setAdminBilling]=useState({pro_monthly_ngn:2500,pro_yearly_ngn:25000,business_monthly_ngn:9500,business_yearly_ngn:95000,payment_enabled:false,bank_name:"",account_name:"",account_number:""});
   const [adminMessage, setAdminMessage] = useState("");
   const [dynamicLinks, setDynamicLinks] = useState<KCDynamicLink[]>([]);
   const [dynamicLabel, setDynamicLabel] = useState("My dynamic QR");
@@ -342,7 +348,7 @@ function Home() {
 
   useEffect(() => {
     if (session?.user.app_metadata?.role === "admin") setActivePlan("business"); else if (session) { setActivePlan("free"); void getSubscription().then(s=>{ const end=s.grace_until||s.expires_at; const valid=s.status==="active" && !!end && new Date(end).getTime()>Date.now(); setActivePlan(valid ? s.plan : "free"); }).catch(()=>setActivePlan("free")); } else setActivePlan("free");
-    if (session?.user.app_metadata?.role === "admin") void adminListPayments().then(setAdminPayments).catch(e => setAdminMessage(e instanceof Error ? e.message : "Admin access unavailable."));
+    if (session?.user.app_metadata?.role === "admin") void adminGetOverview().then(data=>{setAdminOverview(data);setAdminPayments(data.payments.filter(p=>p.status==="pending"));}).catch(e => setAdminMessage(e instanceof Error ? e.message : "Admin access unavailable."));
     if (!session) { setSavedCodes([]); setOrganisations([]); setEmployees([]); setSelectedOrg(""); return; }
     void listCodes().then(setSavedCodes).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load saved codes."));
     void listDynamicLinks().then(setDynamicLinks).catch(() => setDynamicLinks([]));
@@ -358,6 +364,26 @@ function Home() {
   }, [selectedOrg]);
 
   
+
+  async function refreshAdmin() {
+    setAdminBusy(true);setAdminMessage("");
+    try { const data=await adminGetOverview();setAdminOverview(data);setAdminPayments(data.payments.filter(p=>p.status==="pending")); }
+    catch(e){setAdminMessage(e instanceof Error?e.message:"Admin refresh failed.");}
+    finally{setAdminBusy(false);}
+  }
+  async function saveAdminPlan(userId:string,plan:"free"|"pro"|"business",status:"free"|"active"|"expired") {
+    try {await adminSetSubscription(userId,plan,status,Number(adminDays)||30);await refreshAdmin();setAdminMessage("Subscription updated.");}
+    catch(e){setAdminMessage(e instanceof Error?e.message:"Subscription update failed.");}
+  }
+  async function saveAdminTicket(id:string,status:"open"|"in_progress"|"resolved",note:string) {
+    try {await adminUpdateTicket(id,status,note);await refreshAdmin();setAdminMessage("Support request updated.");}
+    catch(e){setAdminMessage(e instanceof Error?e.message:"Support update failed.");}
+  }
+  async function saveAdminBilling() {
+    try {await adminUpdateBilling(adminBilling);const cfg=await getBillingConfig();setBillingConfig(cfg);setAdminMessage("Billing settings saved.");}
+    catch(e){setAdminMessage(e instanceof Error?e.message:"Billing settings could not be saved.");}
+  }
+
   async function handlePasswordReset() {
     try {
       if (recoveryToken) {
@@ -914,7 +940,16 @@ function Home() {
       </section> : null}
 
       {session ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><div className="flex items-center justify-between"><h2 className="font-semibold text-ink">Analytics · 30 days</h2><button type="button" onClick={()=>void getAnalytics(30).then(setAnalytics).catch(e=>setAccountMessage(e instanceof Error?e.message:"Analytics unavailable."))} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Refresh</button></div><div className="mt-3 grid grid-cols-4 gap-2">{["created","download","share","scan"].map(k=><div key={k} className="rounded-lg bg-paper p-3"><p className="text-lg font-bold text-ink">{analytics.filter(x=>x.event_type===k).length}</p><p className="text-xs capitalize text-mute">{k}</p></div>)}</div></section>:null}
-      {session?.user.app_metadata?.role==="admin" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card"><h2 className="font-semibold text-ink">Administrator · Payment review</h2><p className="mt-1 text-xs text-mute">{adminMessage}</p>{adminPayments.map(p=><div key={p.id} className="mt-3 rounded-xl bg-paper p-3"><p className="font-semibold text-ink">{p.plan.toUpperCase()} · ₦{Number(p.amount).toLocaleString("en-NG")}</p><p className="text-xs text-mute">{p.billing_period} · {p.payment_reference}</p><div className="mt-2 flex gap-2"><button type="button" onClick={()=>void adminReviewPayment(p.id,"approved").then(()=>setAdminPayments(rows=>rows.filter(x=>x.id!==p.id))).catch(e=>setAdminMessage(e instanceof Error?e.message:"Approval failed."))} className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-on-accent">Approve</button><button type="button" onClick={()=>void adminReviewPayment(p.id,"rejected").then(()=>setAdminPayments(rows=>rows.filter(x=>x.id!==p.id))).catch(e=>setAdminMessage(e instanceof Error?e.message:"Rejection failed."))} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">Reject</button></div></div>)}{!adminPayments.length?<p className="mt-2 text-sm text-mute">No pending payment requests.</p>:null}</section>:null}
+      {session?.user.app_metadata?.role==="admin" ? <section className="mt-4 rounded-2xl border border-line bg-card p-4 shadow-card">
+        <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold text-ink">King Codes · Admin Control Centre</h2><p className="text-xs text-mute">Owner administration · secured server-side</p></div><button type="button" onClick={()=>void refreshAdmin()} disabled={adminBusy} className="rounded-lg bg-paper px-3 py-2 text-xs font-semibold text-ink">{adminBusy?"Refreshing…":"Refresh"}</button></div>
+        {adminMessage?<p className="mt-2 text-sm text-ink">{adminMessage}</p>:null}
+        <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">{(["overview","users","payments","support","billing"] as const).map(tab=><button key={tab} type="button" onClick={()=>setAdminSection(tab)} className={`rounded-lg px-2 py-2 text-xs font-semibold capitalize ${adminSection===tab?"bg-accent text-on-accent":"bg-paper text-ink"}`}>{tab}</button>)}</div>
+        {adminSection==="overview"?<div className="mt-4 grid grid-cols-3 gap-2"><div className="rounded-xl bg-paper p-3"><p className="text-xl font-bold text-ink">{adminOverview?.total_users??"—"}</p><p className="text-xs text-mute">Accounts loaded</p></div><div className="rounded-xl bg-paper p-3"><p className="text-xl font-bold text-ink">{adminPayments.length}</p><p className="text-xs text-mute">Pending payments</p></div><div className="rounded-xl bg-paper p-3"><p className="text-xl font-bold text-ink">{adminOverview?.tickets.filter(t=>t.status!=="resolved").length??"—"}</p><p className="text-xs text-mute">Open support</p></div></div>:null}
+        {adminSection==="users"?<div className="mt-3"><input value={adminSearch} onChange={e=>setAdminSearch(e.target.value)} placeholder="Search name or email" className="w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink"/><label className="mt-2 block text-xs text-mute">Subscription duration in days <input type="number" min="1" max="3650" value={adminDays} onChange={e=>setAdminDays(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink"/></label><div className="mt-3 space-y-2">{adminOverview?.users.filter(u=>(u.email+" "+u.display_name).toLowerCase().includes(adminSearch.toLowerCase())).map(u=><div key={u.id} className="rounded-xl bg-paper p-3"><p className="font-semibold text-ink">{u.display_name||"Unnamed account"}</p><p className="text-xs text-mute">{u.email} · {u.account_type}</p><p className="mt-1 text-xs text-mute">Current: {u.subscription.plan} / {u.subscription.status}{u.subscription.expires_at?" · ends "+new Date(u.subscription.expires_at).toLocaleDateString():""}</p><div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={()=>void saveAdminPlan(u.id,"pro","active")} className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-on-accent">Activate Pro</button><button type="button" onClick={()=>void saveAdminPlan(u.id,"business","active")} className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-on-accent">Activate Business</button><button type="button" onClick={()=>void saveAdminPlan(u.id,"free","free")} className="rounded-lg bg-card px-3 py-2 text-xs font-semibold text-ink">Set Free</button></div></div>)}</div></div>:null}
+        {adminSection==="payments"?<div className="mt-3 space-y-2">{adminOverview?.payments.map(p=><div key={p.id} className="rounded-xl bg-paper p-3"><p className="font-semibold text-ink">{p.plan.toUpperCase()} · ₦{Number(p.amount).toLocaleString("en-NG")}</p><p className="text-xs text-mute">{adminOverview.users.find(u=>u.id===p.user_id)?.email||p.user_id} · {p.billing_period} · {p.payment_reference} · {p.status}</p>{p.status==="pending"?<div className="mt-2 flex gap-2"><button type="button" onClick={()=>void adminReviewPayment(p.id,"approved").then(refreshAdmin).catch(e=>setAdminMessage(e instanceof Error?e.message:"Approval failed."))} className="rounded-lg bg-accent px-3 py-2 text-xs font-semibold text-on-accent">Approve</button><button type="button" onClick={()=>void adminReviewPayment(p.id,"rejected").then(refreshAdmin).catch(e=>setAdminMessage(e instanceof Error?e.message:"Rejection failed."))} className="rounded-lg bg-card px-3 py-2 text-xs font-semibold text-ink">Reject</button></div>:null}</div>)}{!adminOverview?.payments.length?<p className="text-sm text-mute">No payment requests yet.</p>:null}</div>:null}
+        {adminSection==="support"?<div className="mt-3 space-y-2">{adminOverview?.tickets.map(t=><div key={t.id} className="rounded-xl bg-paper p-3"><p className="font-semibold text-ink">{t.subject}</p><p className="text-xs text-mute">{adminOverview.users.find(u=>u.id===t.user_id)?.email||t.user_id} · {new Date(t.created_at).toLocaleString()}</p><p className="mt-2 whitespace-pre-wrap text-sm text-ink">{t.message}</p><textarea defaultValue={t.admin_note||""} id={`ticket-${t.id}`} placeholder="Internal reply / note" className="mt-2 w-full rounded-lg border border-line bg-card p-2 text-sm text-ink"/><div className="mt-2 flex flex-wrap gap-2">{(["open","in_progress","resolved"] as const).map(st=><button key={st} type="button" onClick={()=>{const el=document.getElementById(`ticket-${t.id}`) as HTMLTextAreaElement|null;void saveAdminTicket(t.id,st,el?.value||"");}} className={`rounded-lg px-3 py-2 text-xs font-semibold capitalize ${t.status===st?"bg-accent text-on-accent":"bg-card text-ink"}`}>{st.replace("_"," ")}</button>)}</div></div>)}{!adminOverview?.tickets.length?<p className="text-sm text-mute">No support requests yet.</p>:null}</div>:null}
+        {adminSection==="billing"?<div className="mt-3 space-y-2"><p className="text-xs text-mute">Edit plan prices and the bank details displayed to customers. Payments remain manually verified.</p>{(["pro_monthly_ngn","pro_yearly_ngn","business_monthly_ngn","business_yearly_ngn"] as const).map(k=><label key={k} className="block text-xs capitalize text-mute">{k.replaceAll("_"," ")}<input type="number" min="1" value={adminBilling[k]} onChange={e=>setAdminBilling(v=>({...v,[k]:Number(e.target.value)}))} className="mt-1 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink"/></label>)}{(["bank_name","account_name","account_number"] as const).map(k=><label key={k} className="block text-xs capitalize text-mute">{k.replaceAll("_"," ")}<input value={adminBilling[k]} onChange={e=>setAdminBilling(v=>({...v,[k]:e.target.value}))} className="mt-1 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink"/></label>)}<label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={adminBilling.payment_enabled} onChange={e=>setAdminBilling(v=>({...v,payment_enabled:e.target.checked}))}/> Enable payment submissions</label><button type="button" onClick={()=>void saveAdminBilling()} className="w-full rounded-lg bg-accent px-3 py-3 text-sm font-semibold text-on-accent">Save billing settings</button></div>:null}
+      </section>:null}
       {upgradeFeature ? <UpgradeNotice feature={upgradeFeature} onClose={() => setUpgradeFeature(null)} /> : null}
       <InstallCard />
     </main>
