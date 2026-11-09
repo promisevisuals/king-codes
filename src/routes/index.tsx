@@ -309,7 +309,7 @@ function Home() {
 
   useEffect(() => {
     if (accountMessage.trim()) {
-      const failed = /could not|failed|invalid|enter a valid|must begin|must be|unavailable|error|wrong|maximum|cannot|not found|sign in to|please choose|allow pop-ups/i.test(accountMessage);
+      const failed = /could not|failed|invalid|enter the 6-digit|enter a valid|must begin|must be|unavailable|error|wrong|maximum|cannot|not found|sign in to|please choose|allow pop-ups/i.test(accountMessage);
       (failed ? toast.error : toast.success)(accountMessage, { duration: 2800 });
     }
   }, [accountMessage]);
@@ -414,7 +414,7 @@ function Home() {
     try {
       if (accountMode === "signup") {
         if (otpPending) {
-          if (!/^\\d{6}$/.test(signupOtp)) throw new Error("Enter the 6-digit verification code.");
+          if (!/^\d{6}$/.test(signupOtp)) throw new Error("Enter the 6-digit verification code.");
           setSession(await verifySignupOtp(accountEmail.trim(), signupOtp));
           setOtpPending(false); setSignupOtp(""); setAccountPassword("");
           setAccountMessage("Email verified. Your King Codes account is ready.");
