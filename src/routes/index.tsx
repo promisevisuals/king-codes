@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -337,6 +337,12 @@ function Home() {
     setWhatsappMessage("WhatsApp link added. Your QR preview will show the WhatsApp logo in the centre.");
   }
 
+  async function handleDeleteSavedCode(id:string){
+    if(!window.confirm("Delete this saved code permanently?"))return;
+    try{await deleteCode(id);setSavedCodes(items=>items.filter(item=>item.id!==id));setAccountMessage("Saved code deleted.");}
+    catch(error){setAccountMessage(error instanceof Error?error.message:"Could not delete this code.");}
+  }
+
   async function handleSaveCode() {
     if (!session || !message.trim()) return;
     setSaving(true); setAccountMessage("");
@@ -536,7 +542,7 @@ function Home() {
         {session ? <div className="mt-3 space-y-2">
           <div className="flex gap-2"><input value={saveLabel} onChange={(e) => setSaveLabel(e.target.value)} placeholder="Code name" className="min-h-10 min-w-0 flex-1 rounded-lg bg-paper px-3 text-sm text-ink" /><button type="button" disabled={!message.trim() || saving} onClick={() => void handleSaveCode()} className="rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">Save code</button></div>
           <p className="text-xs font-semibold text-mute">SAVED CODES · {savedCodes.length}</p>
-          {savedCodes.slice(0, 5).map((code) => <button key={code.id} type="button" onClick={() => { setMessage(code.payload); setOutputPayload(code.code_type === "protected" ? `${window.location.origin}/s/${code.id}` : code.code_type === "protected_barcode" ? code.id : null); setMode(code.code_type === "barcode" || code.code_type === "protected_barcode" ? "barcode" : "qr"); }} className="flex w-full items-center justify-between rounded-lg bg-paper px-3 py-2 text-left text-sm text-ink"><span className="truncate">{code.label}</span><span className="text-xs text-mute">{code.code_type}</span></button>)}
+          {savedCodes.slice(0, 5).map((code) => <div key={code.id} className="flex items-center gap-2 rounded-lg bg-paper px-3 py-2"><button type="button" onClick={() => { setMessage(code.payload); setOutputPayload(code.code_type === "protected" ? `${window.location.origin}/s/${code.id}` : code.code_type === "protected_barcode" ? code.id : null); setMode(code.code_type === "barcode" || code.code_type === "protected_barcode" ? "barcode" : "qr"); }} className="min-w-0 flex-1 text-left text-sm text-ink"><span className="block truncate font-semibold">{code.label}</span><span className="text-xs text-mute">{code.code_type}</span></button><button type="button" aria-label={`Delete ${code.label}`} title="Delete saved code" onClick={()=>void handleDeleteSavedCode(code.id)} className="grid size-9 shrink-0 place-items-center rounded-lg text-mute transition hover:bg-red-50 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-accent"><span aria-hidden="true" className="text-lg leading-none">×</span></button></div>)}
         </div> : null}
         <p className="mt-2 text-sm text-mute" role="status">{accountMessage}</p>
       </section>
