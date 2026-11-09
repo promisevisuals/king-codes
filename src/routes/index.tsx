@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ArrowRight, Building2, Check, Copy, Crown, Download, Eye, EyeOff, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, Building2, Check, Copy, Crown, Download, Eye, EyeOff, LockKeyhole, Printer, ScanLine, Share2, ShieldCheck, Sparkles, Upload } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
@@ -154,6 +154,8 @@ function Home() {
   }, []);
 
   const [message, setMessage] = useState("");
+  const [decodedQr, setDecodedQr] = useState("");
+  const [decodeBusy, setDecodeBusy] = useState(false);
   const [whatsappLink,setWhatsappLink]=useState("");
   const [whatsappMessage,setWhatsappMessage]=useState("");
   const [outputPayload,setOutputPayload] = useState<string | null>(null);
@@ -332,6 +334,35 @@ function Home() {
       setGenerationRequested(false);
     }
   }, [dataUrl, note, generationRequested, mode]);
+
+  async function decodeQrImage(file?: File) {
+    if (!file) return;
+    setDecodedQr("");
+    setDecodeBusy(true);
+    try {
+      const BarcodeDetectorCtor = (globalThis as unknown as {
+        BarcodeDetector?: new (options?: { formats?: string[] }) => {
+          detect: (source: ImageBitmap) => Promise<Array<{ rawValue: string; format: string }>>;
+        };
+      }).BarcodeDetector;
+      if (!BarcodeDetectorCtor) {
+        throw new Error("QR image decoding is not supported by this browser yet. Open this page in the latest Google Chrome and try again.");
+      }
+      const bitmap = await createImageBitmap(file);
+      try {
+        const detector = new BarcodeDetectorCtor({ formats: ["qr_code"] });
+        const results = await detector.detect(bitmap);
+        if (!results.length) throw new Error("No readable QR code was found. Try a clearer, uncropped image.");
+        setDecodedQr(results[0].rawValue);
+      } finally {
+        bitmap.close();
+      }
+    } catch (error) {
+      setDecodedQr(error instanceof Error ? error.message : "Could not decode this QR image.");
+    } finally {
+      setDecodeBusy(false);
+    }
+  }
 
   async function shareApp() {
     const shareData = { title: "King Codes", text: "Create and share QR codes and barcodes with King Codes.", url: window.location.origin };
@@ -674,6 +705,31 @@ function Home() {
           Create QR codes and barcodes for everyday life, communities and businesses.
         </p>
       </header>
+
+      <section className="mx-auto mt-5 max-w-3xl rounded-2xl border border-line bg-card p-4 shadow-card sm:p-5">
+        <div className="flex items-center gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-paper text-accent"><ScanLine className="size-6" /></span>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold text-ink">Decode a QR code</h2>
+            <p className="text-sm text-mute">Upload a QR image from your phone. No second device needed.</p>
+          </div>
+        </div>
+        <label className="mt-4 flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-paper px-4 py-3 text-sm font-semibold text-ink transition hover:border-accent">
+          <Upload className="size-4 text-accent" />
+          {decodeBusy ? "Reading QR code…" : "Choose QR image"}
+          <input type="file" accept="image/*" className="sr-only" disabled={decodeBusy} onChange={e => { void decodeQrImage(e.target.files?.[0]); e.currentTarget.value = ""; }} />
+        </label>
+        {decodedQr ? (
+          <div className="mt-3 rounded-xl border border-line bg-paper p-3">
+            <p className="text-xs font-bold uppercase tracking-wide text-accent">Decoded result</p>
+            <p className="mt-2 break-all whitespace-pre-wrap text-sm text-ink">{decodedQr}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" onClick={() => { void navigator.clipboard?.writeText(decodedQr).then(() => toast.success("QR content copied." )).catch(() => toast.error("Could not copy the result.")); }} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-card px-3 text-sm font-semibold text-ink"><Copy className="size-4"/>Copy result</button>
+              {/^https?:\/\//i.test(decodedQr) ? <a href={decodedQr} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent">Open link <ArrowRight className="size-4"/></a> : null}
+            </div>
+          </div>
+        ) : null}
+      </section>
 
       <section className="mx-auto mt-5 max-w-3xl rounded-2xl border border-line bg-card p-4 shadow-card sm:p-5">
         <div className="flex items-center justify-between gap-3">
