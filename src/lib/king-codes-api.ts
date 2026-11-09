@@ -91,6 +91,20 @@ export async function createProtectedCode(label: string, payload: string, pin: s
   if (!response.ok) throw new Error(data.error || "Could not create protected code.");
   return data as { id: string; label: string; created_at: string };
 }
+export async function createProtectedBarcode(label:string,payload:string,pin:string) {
+ const session=getSession(); if(!session)throw new Error("Sign in to create a protected barcode.");
+ if(!GATEWAY)throw new Error("King Codes PIN service is not configured.");
+ const response=await fetch(GATEWAY,{method:"POST",headers:{"Content-Type":"application/json",apikey:config().key,Authorization:`Bearer ${session.access_token}`},body:JSON.stringify({action:"create-protected-barcode",label,payload,pin})});
+ const data=await response.json();if(!response.ok)throw new Error(data.error||"Could not create protected barcode.");
+ return data as {id:string;label:string};
+}
+export async function resolveProtectedBarcode(id:string,pin:string) {
+ if(!GATEWAY)throw new Error("Protected-barcode service is not configured.");
+ const {key}=config();
+ const response=await fetch(GATEWAY,{method:"POST",headers:{"Content-Type":"application/json",apikey:key,Authorization:`Bearer ${key}`},body:JSON.stringify({action:"resolve-barcode",id,pin})});
+ const data=await response.json();if(!response.ok)throw new Error(data.error||"Could not unlock this barcode.");
+ return data as {label:string;payload:string};
+}
 export async function resolveProtectedCode(id: string, pin: string) {
   if (!GATEWAY) throw new Error("Protected-code service is not configured.");
   const { key } = config();
