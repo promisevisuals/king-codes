@@ -234,3 +234,13 @@ export async function createInventoryProduct(input:{name:string;sku:string;barco
 export async function adjustInventoryStock(productId:string,delta:number,reason:string) {
  return await rest("rpc/king_codes_inventory_adjust_stock",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify({p_product_id:productId,p_delta:delta,p_reason:reason})}) as KCInventoryProduct;
 }
+
+
+export type KCAdminUser = {id:string;email:string;created_at:string;last_sign_in_at:string|null;role:string;display_name:string;account_type:string;subscription:{plan:string;status:string;expires_at:string|null;billing_period:string|null;starts_at:string|null;grace_until:string|null}};
+export type KCSupportTicket = {id:string;user_id:string;subject:string;message:string;status:"open"|"in_progress"|"resolved";admin_note:string|null;created_at:string;updated_at:string};
+export type KCAdminOverview = {users:KCAdminUser[];payments:KCPaymentRequest[];tickets:KCSupportTicket[];total_users:number};
+export async function adminGetOverview() { return await adminGateway("admin-overview") as KCAdminOverview; }
+export async function adminSetSubscription(user_id:string,plan:"free"|"pro"|"business",status:"free"|"active"|"expired",days=30,billing_period:"monthly"|"yearly"="monthly") { return await adminGateway("admin-set-subscription",{user_id,plan,status,days,billing_period}); }
+export async function adminUpdateTicket(id:string,status:"open"|"in_progress"|"resolved",admin_note="") { return await adminGateway("admin-update-ticket",{id,status,admin_note}); }
+export async function adminUpdateBilling(input:{pro_monthly_ngn:number;pro_yearly_ngn:number;business_monthly_ngn:number;business_yearly_ngn:number;payment_enabled:boolean;bank_name:string;account_name:string;account_number:string}) { return await adminGateway("admin-update-billing",input); }
+export async function createSupportTicket(subject:string,message:string) { return await adminGateway("create-support-ticket",{subject,message}); }
