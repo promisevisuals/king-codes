@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Crown, Download, LockKeyhole, Printer, Share2, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, deleteAllCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signOut, sendPhoneOtp, verifyPhoneOtp, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, deleteAllCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -161,7 +161,8 @@ function Home() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [accountMode, setAccountMode] = useState<"signin" | "signup">("signin");
   const [accountName, setAccountName] = useState("");
-  const [accountPhone, setAccountPhone] = useState("");
+  const [accountEmail, setAccountEmail] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
   const [showSavedCodes, setShowSavedCodes] = useState(false);
   const [accountMessage, setAccountMessage] = useState("");
   const [otpPending, setOtpPending] = useState(false);
@@ -305,22 +306,21 @@ function Home() {
   async function handleAccount() {
     setAccountMessage("");
     try {
-      if (otpPending) {
-        if (!/^\d{6}$/.test(signupOtp)) throw new Error("Enter the 6-digit verification code.");
-        setSession(await verifyPhoneOtp(accountPhone, signupOtp));
-        setOtpPending(false);
-        setSignupOtp("");
-        setAccountMessage("Your King Codes account is ready.");
+      if (accountMode === "signup") {
+        if (otpPending) {
+          if (!/^\\d{6}$/.test(signupOtp)) throw new Error("Enter the 6-digit verification code.");
+          setSession(await verifySignupOtp(accountEmail.trim(), signupOtp));
+          setOtpPending(false); setSignupOtp(""); setAccountPassword("");
+          setAccountMessage("Email verified. Your King Codes account is ready.");
+        } else {
+          await signUp(accountEmail.trim(), accountPassword, accountName.trim());
+          setOtpPending(true); setAccountMessage("A 6-digit code has been sent to your email.");
+        }
       } else {
-        if (accountMode === "signup" && !accountName.trim()) throw new Error("Enter your full name.");
-        const normalized = await sendPhoneOtp(accountPhone, accountMode === "signup", accountName);
-        setAccountPhone(normalized);
-        setOtpPending(true);
-        setAccountMessage("Your WhatsApp verification code is on its way.");
+        setSession(await signIn(accountEmail.trim(), accountPassword));
+        setAccountPassword("");
       }
-    } catch (error) {
-      setAccountMessage(error instanceof Error ? error.message : "Account request failed.");
-    }
+    } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Account request failed."); }
   }
 
   function useWhatsAppLink(){
@@ -542,15 +542,16 @@ function Home() {
 
       <section className="mx-auto mt-5 max-w-3xl rounded-2xl border border-line bg-card p-4 shadow-card sm:p-5">
         <div className="flex items-center justify-between gap-3">
-          <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Your workspace</p><p className="mt-1 font-semibold text-ink">{session ? (session.user.phone || "Phone verified") : "Save your codes across devices"}</p></div>
+          <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-accent">Your workspace</p><p className="mt-1 font-semibold text-ink">{session ? session.user.email : "Save your codes across devices"}</p></div>
           {session ? <button type="button" onClick={() => { signOut(); setSession(null); setAccountMessage("Signed out."); }} className="rounded-lg bg-paper px-3 py-2 text-sm font-semibold text-ink">Sign out</button> : <button type="button" onClick={() => setAccountOpen((v) => !v)} className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-on-accent">{accountOpen ? "Close" : "Sign in / Join"}</button>}
         </div>
         {accountOpen && !session ? <div className="mt-4 space-y-3 border-t border-line pt-4">
           <div className="grid grid-cols-2 gap-2"><ModeButton pressed={accountMode === "signin"} onClick={() => { setAccountMode("signin"); setOtpPending(false); setSignupOtp(""); setAccountMessage(""); }}>Sign in</ModeButton><ModeButton pressed={accountMode === "signup"} onClick={() => { setAccountMode("signup"); setOtpPending(false); setSignupOtp(""); setAccountMessage(""); }}>Create account</ModeButton></div>
           {accountMode === "signup" && !otpPending ? <input value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="Full name" autoComplete="name" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent" /> : null}
-          {!otpPending ? <div className="space-y-1.5"><label className="text-xs font-semibold text-mute">WHATSAPP PHONE NUMBER</label><input type="tel" inputMode="tel" autoComplete="tel" value={accountPhone} onChange={(e) => setAccountPhone(e.target.value)} placeholder="+234 801 234 5678" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent" /><p className="text-xs text-mute">Use the number registered on WhatsApp, including country code.</p></div> : <div className="space-y-2"><p className="text-sm text-mute">Enter the 6-digit code sent to <span className="font-semibold text-ink">{accountPhone}</span> on WhatsApp.</p><div className="relative flex gap-2" onClick={(e) => (e.currentTarget.querySelector("input") as HTMLInputElement | null)?.focus()}><input aria-label="6-digit WhatsApp verification code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]*" maxLength={6} value={signupOtp} onChange={(e) => setSignupOtp(e.target.value.replace(/\D/g, "").slice(0,6))} className="absolute inset-0 z-10 h-full w-full opacity-[0.02]" /><div className="pointer-events-none flex w-full gap-2">{Array.from({length:6},(_,i)=><div key={i} className="flex h-12 flex-1 items-center justify-center rounded-xl border border-line bg-paper text-lg font-bold text-ink">{signupOtp[i] || ""}</div>)}</div></div><button type="button" onClick={() => { setOtpPending(false); setSignupOtp(""); setAccountMessage(""); }} className="text-sm font-semibold text-accent">Change phone number</button></div>}
-          <button type="button" onClick={() => void handleAccount()} className="min-h-12 w-full rounded-xl bg-accent font-semibold text-on-accent transition hover:opacity-90">{otpPending ? "Verify and continue" : accountMode === "signup" ? "Send WhatsApp code" : "Send login code"}</button>
-          <p className="text-center text-xs text-mute">Secure sign-in with a one-time WhatsApp code. No password or email needed.</p>
+          <input type="email" autoComplete="email" value={accountEmail} onChange={(e) => setAccountEmail(e.target.value)} placeholder="Email address" disabled={otpPending} className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent disabled:opacity-60" />
+          {accountMode === "signup" && otpPending ? <div className="space-y-2"><p className="text-sm text-mute">Enter the 6-digit code sent to your email.</p><div className="relative flex gap-2" onClick={(e) => (e.currentTarget.querySelector("input") as HTMLInputElement | null)?.focus()}><input aria-label="6-digit email verification code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]*" maxLength={6} value={signupOtp} onChange={(e) => setSignupOtp(e.target.value.replace(/\D/g, "").slice(0,6))} className="absolute inset-0 z-10 h-full w-full opacity-[0.02]" /><div className="pointer-events-none flex w-full gap-2">{Array.from({length:6},(_,i)=><div key={i} className="flex h-12 flex-1 items-center justify-center rounded-xl border border-line bg-paper text-lg font-bold text-ink">{signupOtp[i] || ""}</div>)}</div></div><button type="button" onClick={() => { setOtpPending(false); setSignupOtp(""); setAccountMessage(""); }} className="text-sm font-semibold text-accent">Change email</button></div> : null}
+          {(!otpPending || accountMode === "signin") ? <input type="password" autoComplete={accountMode === "signin" ? "current-password" : "new-password"} value={accountPassword} onChange={(e) => setAccountPassword(e.target.value)} placeholder="Password (at least 6 characters)" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent" /> : null}
+          <button type="button" onClick={() => void handleAccount()} className="min-h-12 w-full rounded-xl bg-accent font-semibold text-on-accent transition hover:opacity-90">{accountMode === "signin" ? "Sign in" : otpPending ? "Verify code" : "Send verification code"}</button>
         </div> : null}
         {session ? <div className="mt-3 space-y-2">
           <div className="flex gap-2"><input value={saveLabel} onChange={(e) => setSaveLabel(e.target.value)} placeholder="Code name" className="min-h-10 min-w-0 flex-1 rounded-lg bg-paper px-3 text-sm text-ink" /><button type="button" disabled={!message.trim() || saving} onClick={() => void handleSaveCode()} className="rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">Save code</button></div>
