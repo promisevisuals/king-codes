@@ -31,14 +31,14 @@ async function authRequest(path: string, body: unknown) {
   return data;
 }
 function normalizePhoneNumber(value: string) {
-  const compact = value.trim().replace(/[\\s()-]/g, "");
-  if (/^0\\d{7,14}$/.test(compact)) return "+234" + compact.slice(1);
-  if (/^234\\d{7,14}$/.test(compact)) return "+" + compact;
+  const compact = value.trim().replace(/[\s()-]/g, "");
+  if (/^0\d{7,14}$/.test(compact)) return "+234" + compact.slice(1);
+  if (/^234\d{7,14}$/.test(compact)) return "+" + compact;
   return compact.startsWith("+") ? compact : "+" + compact;
 }
 export async function sendPhoneOtp(phone: string, createUser: boolean, fullName = "") {
   const normalized = normalizePhoneNumber(phone);
-  if (!/^\\+[1-9]\\d{7,14}$/.test(normalized)) throw new Error("Enter a valid phone number with country code, e.g. +2348012345678.");
+  if (!/^\+[1-9]\d{7,14}$/.test(normalized)) throw new Error("Enter a valid phone number with country code, e.g. +2348012345678.");
   await authRequest("otp", {
     phone: normalized,
     create_user: createUser,
