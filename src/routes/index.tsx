@@ -210,8 +210,16 @@ function Home() {
   useEffect(() => {
     const draft = readDraft();
     if (draft) {
-      setMessage(draft.message);
-      setMode(draft.mode);
+      const legacyProtectedLink = draft.message.match(/^https?:\/\/[^/]+\/s\/([0-9a-f-]{36})$/i);
+      if (legacyProtectedLink) {
+        setMessage("");
+        setOutputPayload(draft.message);
+        setMode("qr");
+        setAccountMessage("A previously created protected QR was restored. Its private message is not being used as new content.");
+      } else {
+        setMessage(draft.message);
+        setMode(draft.mode);
+      }
       setShowText(draft.showText);
     }
     setCanShare(typeof navigator.share === "function");
