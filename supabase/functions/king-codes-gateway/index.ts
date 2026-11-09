@@ -62,6 +62,32 @@ Deno.serve(async req=>{
   await admin.from("king_codes_analytics_events").insert({owner_id:data.user_id,event_type:"scan",metadata:{source:"dynamic_qr",dynamic_link_id:data.id,scan_count:data.scan_count}});
   return reply({redirect_url:data.destination_url,scan_count:data.scan_count});
  }
+ if(input.action==="create-protected-barcode"){
+  const user=await userFrom(req);if(!user)return reply({error:"Sign in to create a protected barcode."},401);
+  const {data:sub}=await admin.from("king_codes_subscriptions").select("plan,status,expires_at,grace_until").eq("user_id",user.id).maybeSingle();
+  const expiry=sub?.grace_until||sub?.expires_at,paid=!!sub&&sub.status==="active"&&!!expiry&&new Date(expiry).getTime()>Date.now()&&["pro","business"].includes(sub.plan);
+  if(user.app_metadata?.role!=="admin"&&!paid)return reply({error:"Protected barcodes are a Pro feature."},403);
+  const label=typeof input.label==="string"?input.label.trim().slice(0,80):"",payload=typeof input.payload==="string"?input.payload.slice(0,4000):"",pin=input.pin;
+  if(!label||!payload||!validPin(pin))return reply({error:"Add a label, message and a 4–8 digit PIN."},400);
+  const id=crypto.randomUUID(),salt=crypto.randomUUID(),pinHash=salt+":"+await derive(pin,salt);
+  const {error}=await admin.from("king_codes_codes").insert({id,user_id:user.id,label,code_type:"protected_barcode",payload,pin_hash:pinHash});
+  if(error)return reply({error:"Could not create the protected barcode."},500);
+  return reply({id,label});
+ }
+ if(input.action==="resolve-barcode"){
+  const id=typeof input.id==="string"?input.id:"",pin=input.pin;
+  if(!/^[0-9a-f-]{36}$/i.test(id)||!validPin(pin))return reply({error:"Enter the barcode number and a valid 4–8 digit PIN."},400);
+  const ip=req.headers.get("cf-connecting-ip")||"unknown",ipKey=await derive(ip,"king-codes-ip-limit-v1");
+  const {data,error}=await admin.from("king_codes_codes").select("id,user_id,label,payload,pin_hash").eq("id",id).eq("code_type","protected_barcode").not("pin_hash","is",null).maybeSingle();
+  if(error||!data)return reply({error:"This protected barcode was not found."},404);
+  const [salt,expected]=String(data.pin_hash).split(":"),ok=!!salt&&!!expected&&await derive(pin,salt)===expected;
+  const {data:attemptAllowed,error:logError}=await admin.rpc("king_codes_record_pin_attempt",{p_code_id:id,p_ip_hash:ipKey,p_succeeded:ok});
+  if(logError||typeof attemptAllowed!=="boolean")return reply({error:"PIN verification is temporarily unavailable."},503);
+  if(!attemptAllowed)return reply({error:"Too many incorrect attempts. Please wait 15 minutes before trying again."},429);
+  if(!ok)return reply({error:"Incorrect PIN."},403);
+  await admin.from("king_codes_analytics_events").insert({owner_id:data.user_id,code_id:id,event_type:"unlock",metadata:{source:"protected_barcode"}});
+  return reply({label:data.label,payload:data.payload});
+ }
  if(input.action==="resolve"){
   const id=typeof input.id==="string"?input.id:"",pin=input.pin;
   if(!/^[0-9a-f-]{36}$/i.test(id)||!validPin(pin))return reply({error:"Enter a valid code and 4–8 digit PIN."},400);
