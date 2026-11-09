@@ -145,6 +145,14 @@ function isInstalled(): boolean {
 }
 
 function Home() {
+  useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((error) => {
+        console.warn("King Codes offline support could not be enabled:", error);
+      });
+    }
+  }, []);
+
   const [message, setMessage] = useState("");
   const [whatsappLink,setWhatsappLink]=useState("");
   const [whatsappMessage,setWhatsappMessage]=useState("");
