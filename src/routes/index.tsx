@@ -145,6 +145,8 @@ function isInstalled(): boolean {
 
 function Home() {
   const [message, setMessage] = useState("");
+  const [whatsappLink,setWhatsappLink]=useState("");
+  const [whatsappMessage,setWhatsappMessage]=useState("");
   const [outputPayload,setOutputPayload] = useState<string | null>(null);
   const [protectOutput,setProtectOutput] = useState(false);
   const [mode, setMode] = useState<Mode>("qr");
@@ -318,6 +320,21 @@ function Home() {
         setAccountPassword("");
       }
     } catch (error) { setAccountMessage(error instanceof Error ? error.message : "Account request failed."); }
+  }
+
+  function useWhatsAppLink(){
+    setWhatsappMessage("");
+    const value=whatsappLink.trim();
+    if(!value){setWhatsappMessage("Paste a WhatsApp group invite or chat link first.");return;}
+    let url:URL;
+    try{url=new URL(value);}catch{setWhatsappMessage("Enter a valid WhatsApp link.");return;}
+    const host=url.hostname.toLowerCase().replace(/^www\./,"");
+    const valid=host==="chat.whatsapp.com"||host==="wa.me"||host==="api.whatsapp.com"||host==="whatsapp.com";
+    if(!valid||url.protocol!=="https:"){setWhatsappMessage("Use a valid https://chat.whatsapp.com group invite or WhatsApp chat link.");return;}
+    const whatsappMark='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><circle cx="64" cy="64" r="62" fill="#25D366"/><path fill="#fff" d="M64 22a40 40 0 0 0-34 61l-5 22 22-6a40 40 0 1 0 17-77Zm0 72a32 32 0 0 1-16-4l-2-1-13 3 3-13-1-2a32 32 0 1 1 29 17Zm18-24c-1-1-7-4-8-4s-2-1-3 1l-4 4c-1 1-2 1-3 0a27 27 0 0 1-8-5 30 30 0 0 1-5-7c-1-1 0-2 1-3l2-2 1-2-1-2-4-8c-1-2-2-2-3-2h-2c-1 0-2 0-3 1s-4 4-4 9 4 10 5 11c1 2 8 12 19 16 7 3 10 3 13 2 2-1 7-3 8-6s1-5 1-5-1-1-2-1Z"/></svg>';
+    setLogoDataUrl("data:image/svg+xml;charset=utf-8,"+encodeURIComponent(whatsappMark));
+    setMessage(value);setMode("qr");setOutputPayload(null);setProtectOutput(false);setStatus("");
+    setWhatsappMessage("WhatsApp link added. Your QR preview will show the WhatsApp logo in the centre.");
   }
 
   async function handleSaveCode() {
@@ -565,6 +582,13 @@ function Home() {
           placeholder="Type or paste your message here"
           className="mt-2 min-h-32 w-full resize-y rounded-xl bg-paper px-3 py-2.5 text-base text-ink shadow-card outline-none placeholder:text-mute focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         />
+        <div className="mt-4 rounded-xl border border-line bg-paper p-3">
+          <div className="flex items-center gap-2"><span className="grid size-9 place-items-center rounded-full bg-[#25D366] text-lg font-bold text-white">◉</span><div><h2 className="font-semibold text-ink">WhatsApp QR</h2><p className="text-xs text-mute">Create a branded QR for a group invite or direct chat.</p></div></div>
+          <label htmlFor="whatsapp-link" className="mt-3 block text-sm font-semibold text-ink">WhatsApp group or chat link</label>
+          <input id="whatsapp-link" type="url" value={whatsappLink} onChange={e=>setWhatsappLink(e.target.value)} placeholder="https://chat.whatsapp.com/…" className="mt-2 min-h-11 w-full rounded-lg bg-card px-3 text-ink placeholder:text-mute"/>
+          <button type="button" onClick={useWhatsAppLink} className="mt-2 min-h-11 w-full rounded-lg bg-[#25D366] px-3 font-semibold text-[#062b17]">Use WhatsApp link</button>
+          {whatsappMessage?<p role="status" className="mt-2 text-xs text-mute">{whatsappMessage}</p>:null}
+        </div>
         <p className="mt-2 text-right text-sm text-mute tabular-nums" id="count">
           {count}
         </p>
