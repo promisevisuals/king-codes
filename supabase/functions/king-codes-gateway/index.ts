@@ -104,6 +104,10 @@ Deno.serve(async req=>{
  }
  if(input.action==="create-protected"){
   const user=await userFrom(req);if(!user)return reply({error:"Sign in to create a protected code."},401);
+  const {data:sub}=await admin.from("king_codes_subscriptions").select("plan,status,expires_at,grace_until").eq("user_id",user.id).maybeSingle();
+  const expiry=sub?.grace_until||sub?.expires_at,paid=!!sub&&sub.status==="active"&&!!expiry&&new Date(expiry).getTime()>Date.now()&&["pro","business"].includes(sub.plan);
+  if(user.app_metadata?.role!=="admin"&&!paid)return reply({error:"PIN-protected codes are a Pro feature. Upgrade to continue."},403);
+  const user=await userFrom(req);if(!user)return reply({error:"Sign in to create a protected code."},401);
   const label=typeof input.label==="string"?input.label.slice(0,80).trim():"",payload=typeof input.payload==="string"?input.payload.slice(0,4000):"",pin=input.pin;
   if(!label||!payload||!validPin(pin))return reply({error:"Add a label, message and a 4–8 digit PIN."},400);
   const salt=crypto.randomUUID(),pinHash=salt+":"+await derive(pin,salt);
