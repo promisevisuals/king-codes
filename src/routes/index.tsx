@@ -646,9 +646,12 @@ function Home() {
       <Toaster position="top-center" theme="system" richColors duration={2800} closeButton={false} />
       <header className="mx-auto max-w-3xl pb-2 pt-3">
         <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.22em] text-accent">Scan · Share · Connect</p>
-            <h1 className="mt-1 font-display text-4xl tracking-tight text-balance text-accent sm:text-5xl">King Codes</h1>
+          <div className="flex items-center gap-3">
+            <img src="/favicon.svg" alt="King Codes logo" className="h-20 w-20 shrink-0 rounded-2xl shadow-card" />
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.22em] text-accent">Scan · Share · Connect</p>
+              <h1 className="mt-1 font-display text-4xl tracking-tight text-balance text-accent sm:text-5xl">King Codes</h1>
+            </div>
           </div>
           <span className="text-xs font-medium text-mute">{session ? "Your workspace" : "QR & barcode studio"}</span>
         </div>
