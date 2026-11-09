@@ -340,22 +340,66 @@ function Home() {
     setDecodedQr("");
     setDecodeBusy(true);
     try {
-      const BarcodeDetectorCtor = (globalThis as unknown as {
-        BarcodeDetector?: new (options?: { formats?: string[] }) => {
-          detect: (source: ImageBitmap) => Promise<Array<{ rawValue: string; format: string }>>;
-        };
-      }).BarcodeDetector;
-      if (!BarcodeDetectorCtor) {
-        throw new Error("QR image decoding is not supported by this browser yet. Open this page in the latest Google Chrome and try again.");
-      }
-      const bitmap = await createImageBitmap(file);
+      const imageUrl = URL.createObjectURL(file);
       try {
-        const detector = new BarcodeDetectorCtor({ formats: ["qr_code"] });
-        const results = await detector.detect(bitmap);
-        if (!results.length) throw new Error("No readable QR code was found. Try a clearer, uncropped image.");
-        setDecodedQr(results[0].rawValue);
+        const image = new Image();
+        image.src = imageUrl;
+        await new Promise<void>((resolve, reject) => {
+          image.onload = () => resolve();
+          image.onerror = () => reject(new Error("This image could not be opened. Please choose another image."));
+        });
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (!context) throw new Error("Image processing is unavailable in this browser.");
+        context.drawImage(image, 0, 0);
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+
+        let decoded = "";
+        const BarcodeDetectorCtor = (globalThis as unknown as {
+          BarcodeDetector?: new (options?: { formats?: string[] }) => {
+            detect: (source: HTMLCanvasElement) => Promise<Array<{ rawValue: string }>>;
+          };
+        }).BarcodeDetector;
+        if (BarcodeDetectorCtor) {
+          try {
+            const detector = new BarcodeDetectorCtor({ formats: ["qr_code"] });
+            const results = await detector.detect(canvas);
+            decoded = results[0]?.rawValue || "";
+          } catch {
+            // Use the cross-browser decoder below when the native detector rejects the image.
+          }
+        }
+        if (!decoded) {
+          const w = window as Window & { jsQR?: (data: Uint8ClampedArray, width: number, height: number, options?: { inversionAttempts?: string }) => { data: string } | null };
+          if (!w.jsQR) {
+            await new Promise<void>((resolve, reject) => {
+              const existing = document.querySelector<HTMLScriptElement>('script[data-king-codes-jsqr="1"]');
+              if (existing) {
+                if (w.jsQR) resolve();
+                else {
+                  existing.addEventListener("load", () => resolve(), { once: true });
+                  existing.addEventListener("error", () => reject(new Error("The QR decoder could not load. Check your internet connection and try again.")), { once: true });
+                }
+                return;
+              }
+              const script = document.createElement("script");
+              script.src = "https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";
+              script.async = true;
+              script.dataset.kingCodesJsqr = "1";
+              script.onload = () => resolve();
+              script.onerror = () => reject(new Error("The QR decoder could not load. Check your internet connection and try again."));
+              document.head.appendChild(script);
+            });
+          }
+          const result = w.jsQR?.(pixels.data, pixels.width, pixels.height, { inversionAttempts: "attemptBoth" });
+          decoded = result?.data || "";
+        }
+        if (!decoded) throw new Error("No readable QR code was found. Try a clearer, uncropped image.");
+        setDecodedQr(decoded);
       } finally {
-        bitmap.close();
+        URL.revokeObjectURL(imageUrl);
       }
     } catch (error) {
       setDecodedQr(error instanceof Error ? error.message : "Could not decode this QR image.");
