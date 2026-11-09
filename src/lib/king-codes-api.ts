@@ -82,6 +82,9 @@ export async function saveCode(label: string, codeType: string, payload: string)
 export async function listCodes() {
   return await rest("king_codes_codes?select=id,label,code_type,payload,created_at&order=created_at.desc") as SavedCode[];
 }
+export async function deleteCode(id: string) {
+  await rest(`king_codes_codes?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+}
 export async function createProtectedCode(label: string, payload: string, pin: string) {
   const session = getSession();
   if (!session) throw new Error("Sign in to create a protected code.");
