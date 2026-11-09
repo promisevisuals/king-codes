@@ -305,6 +305,46 @@ function Home() {
     void getAttendanceReport(selectedOrg, from, localDateInput()).then(setAttendanceRows).catch((error) => setAccountMessage(error instanceof Error ? error.message : "Could not load attendance report."));
   }, [selectedOrg]);
 
+  useEffect(()=>{
+    if(!scannerOpen||!scannerStreamRef.current)return;
+    const video=scannerVideoRef.current;
+    const Detector=(window as Window & {BarcodeDetector?:new(options?:{formats:string[]})=>{detect:(source:HTMLVideoElement)=>Promise<{rawValue:string;format:string}[]>}}).BarcodeDetector;
+    if(!video||!Detector)return;
+    let cancelled=false;
+    const stream=scannerStreamRef.current;
+    video.srcObject=stream;void video.play().catch(error=>setScannerError(error instanceof Error?error.message:"Could not start camera preview."));
+    const detector=new Detector({formats:["qr_code","code_128","code_39","ean_13","ean_8","upc_a","upc_e","itf","codabar"]});
+    const scan=async()=>{
+      if(cancelled||!scannerStreamRef.current)return;
+      if(video.readyState>=2){
+        try{
+          const found=await detector.detect(video);
+          if(found.length){
+            const raw=found[0].rawValue.trim();
+            stopInAppScanner();
+            const protectedMatch=raw.match(/^https?:\/\/[^/]+\/s\/([0-9a-f-]{36})\/?$/i);
+            if(protectedMatch){
+              setProtectedCodeId(protectedMatch[1]);setScanPin("");setScanResult("");
+              setScannerResult("Protected QR detected. Enter its PIN below to reveal the message.");
+              setTimeout(()=>document.getElementById("protected-access")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
+            }else if(/^[0-9a-f-]{36}$/i.test(raw)){
+              setBarcodeLookupId(raw);setBarcodeLookupPin("");setBarcodeLookupResult("");setBarcodeLookupError("");
+              setScannerResult("Protected barcode detected. Enter its PIN below.");
+              setTimeout(()=>document.getElementById("protected-barcode-unlock")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
+            }else{
+              setScanLabel("Scanned content");setScanResult(raw);setScannerResult("Code scanned successfully.");
+              setTimeout(()=>document.getElementById("scan-result-panel")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
+            }
+            return;
+          }
+        }catch{/* camera autofocus can temporarily produce an unreadable frame */}
+      }
+      if(!cancelled&&scannerStreamRef.current)scannerFrameRef.current=requestAnimationFrame(()=>void scan());
+    };
+    scannerFrameRef.current=requestAnimationFrame(()=>void scan());
+    return()=>{cancelled=true;if(scannerFrameRef.current!==null)cancelAnimationFrame(scannerFrameRef.current);scannerFrameRef.current=null;};
+  },[scannerOpen]);
+  
   async function handleAccount() {
     setAccountMessage("");
     try {
@@ -480,40 +520,8 @@ function Home() {
     if(!navigator.mediaDevices?.getUserMedia){setScannerError("Camera access requires HTTPS and a supported browser.");return;}
     const Detector=(window as Window & {BarcodeDetector?:new(options?:{formats:string[]})=>{detect:(source:HTMLVideoElement)=>Promise<{rawValue:string;format:string}[]>}}).BarcodeDetector;
     if(!Detector){setScannerError("This browser does not support camera scanning. Open King Codes in the latest Chrome browser.");return;}
-    try{
-      const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
-      scannerStreamRef.current=stream;setScannerOpen(true);
-      const video=scannerVideoRef.current;
-      if(!video)throw new Error("Camera preview is unavailable. Tap Scan again.");
-      video.srcObject=stream;await video.play();
-      const detector=new Detector({formats:["qr_code","code_128","code_39","ean_13","ean_8","upc_a","upc_e","itf","codabar"]});
-      const scan=async()=>{
-        if(!scannerStreamRef.current||!video||video.readyState<2){scannerFrameRef.current=requestAnimationFrame(()=>void scan());return;}
-        try{
-          const found=await detector.detect(video);
-          if(found.length){
-            const raw=found[0].rawValue.trim();
-            stopInAppScanner();
-            const protectedMatch=raw.match(/^https?:\/\/[^/]+\/s\/([0-9a-f-]{36})\/?$/i);
-            if(protectedMatch){
-              setProtectedCodeId(protectedMatch[1]);setScanPin("");setScanResult("");
-              setScannerResult("Protected QR detected. Enter its PIN below to reveal the message.");
-              setTimeout(()=>document.getElementById("protected-access")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
-            }else if(/^[0-9a-f-]{36}$/i.test(raw)){
-              setBarcodeLookupId(raw);setBarcodeLookupPin("");setBarcodeLookupResult("");setBarcodeLookupError("");
-              setScannerResult("Protected barcode detected. Enter its PIN below.");
-              setTimeout(()=>document.getElementById("protected-barcode-unlock")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
-            }else{
-              setScanLabel("Scanned content");setScanResult(raw);setScannerResult("Code scanned successfully.");
-              setTimeout(()=>document.getElementById("scan-result-panel")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
-            }
-            return;
-          }
-        }catch{/* keep scanning while the camera focuses */}
-        if(scannerStreamRef.current)scannerFrameRef.current=requestAnimationFrame(()=>void scan());
-      };
-      scannerFrameRef.current=requestAnimationFrame(()=>void scan());
-    }catch(error){stopInAppScanner();setScannerError(error instanceof Error?error.message:"Could not access the camera. Allow camera permission and try again.");}
+    try{scannerStreamRef.current=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});setScannerOpen(true);}
+    catch(error){stopInAppScanner();setScannerError(error instanceof Error?error.message:"Could not access the camera. Allow camera permission and try again.");}
   }
 
   async function unlockProtectedBarcode(){
