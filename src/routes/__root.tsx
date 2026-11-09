@@ -19,13 +19,13 @@ export const Route = createRootRoute({
         content:
           "King Codes creates QR codes and barcodes for personal and business use.",
       },
-      { name: "theme-color", content: "#0f6b4f" },
+      { name: "theme-color", content: "#080a0b" },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
       { rel: "stylesheet", href: appCss },
       { rel: "manifest", href: "/__grok/manifest.webmanifest" },
-      { rel: "apple-touch-icon", href: "/__grok/icon-180.png" },
+      { rel: "apple-touch-icon", href: "/favicon.svg" },
     ],
   }),
   component: () => (
