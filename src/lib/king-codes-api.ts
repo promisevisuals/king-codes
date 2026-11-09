@@ -3,7 +3,7 @@ const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefine
 const GATEWAY = import.meta.env.VITE_KING_CODES_GATEWAY as string | undefined;
 const SESSION_KEY = "king-codes-session-v1";
 
-export type KCUser = { id: string; email?: string; phone?: string; app_metadata?: { role?: string }; user_metadata?: { full_name?: string } };
+export type KCUser = { id: string; email?: string; app_metadata?: { role?: string }; user_metadata?: { full_name?: string } };
 export type KCSession = { access_token: string; refresh_token: string; expires_at?: number; user: KCUser };
 export type SavedCode = { id: string; label: string; code_type: string; payload: string; created_at: string };
 
@@ -30,25 +30,21 @@ async function authRequest(path: string, body: unknown) {
   if (!response.ok) throw new Error(data.msg || data.message || data.error_description || "Account request failed.");
   return data;
 }
-function normalizePhoneNumber(value: string) {
-  const compact = value.trim().replace(/[\s()-]/g, "");
-  if (/^0\d{7,14}$/.test(compact)) return "+234" + compact.slice(1);
-  if (/^234\d{7,14}$/.test(compact)) return "+" + compact;
-  return compact.startsWith("+") ? compact : "+" + compact;
+export async function signUp(email: string, password: string, fullName: string) {
+  if (!GATEWAY) throw new Error("Signup verification is not configured.");
+  const { key } = config();
+  const response = await fetch(GATEWAY, { method: "POST", headers: { "Content-Type": "application/json", apikey: key, Authorization: `Bearer ${key}` }, body: JSON.stringify({ action: "signup-email-otp", email: email.trim(), password, full_name: fullName.trim() }) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Could not send verification code.");
+  return data as { pending: true };
 }
-export async function sendPhoneOtp(phone: string, createUser: boolean, fullName = "") {
-  const normalized = normalizePhoneNumber(phone);
-  if (!/^\+[1-9]\d{7,14}$/.test(normalized)) throw new Error("Enter a valid phone number with country code, e.g. +2348012345678.");
-  await authRequest("otp", {
-    phone: normalized,
-    create_user: createUser,
-    channel: "whatsapp",
-    ...(createUser ? { data: { full_name: fullName.trim() } } : {}),
-  });
-  return normalized;
+export async function verifySignupOtp(email: string, token: string) {
+  const data = await authRequest("verify", { email: email.trim(), token, type: "signup" });
+  saveSession(data as KCSession);
+  return data as KCSession;
 }
-export async function verifyPhoneOtp(phone: string, token: string) {
-  const data = await authRequest("verify", { phone: normalizePhoneNumber(phone), token, type: "sms" });
+export async function signIn(email: string, password: string) {
+  const data = await authRequest("token?grant_type=password", { email, password });
   saveSession(data as KCSession);
   return data as KCSession;
 }
