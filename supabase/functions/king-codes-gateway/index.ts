@@ -7,6 +7,13 @@ async function derive(pin:string,salt:string){const key=await crypto.subtle.impo
 const validPin=(p:unknown):p is string=>typeof p==="string"&&/^[0-9]{4,8}$/.test(p);
 async function userFrom(req:Request){const auth=req.headers.get("Authorization")||"";if(!auth.startsWith("Bearer "))return null;const client=createClient(url,anon,{global:{headers:{Authorization:auth}},auth:{persistSession:false}});const {data,error}=await client.auth.getUser();return error?null:data.user;}
 async function requireAdmin(req:Request){const user=await userFrom(req);return user?.app_metadata?.role==="admin"?user:null;}
+async function clientIpHash(req:Request){
+ const cf=req.headers.get("cf-connecting-ip")?.trim();
+ const forwarded=req.headers.get("x-forwarded-for")?.split(",").map(x=>x.trim()).filter(Boolean);
+ const ip=cf||(forwarded?.length?forwarded[forwarded.length-1]:null);
+ if(!ip||ip.length>64||!(/^[0-9a-fA-F:.]+$/.test(ip)))return null;
+ return await derive(ip,"king-codes-ip-limit-v1");
+}
 Deno.serve(async req=>{
  if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
  if(req.method!=="POST")return reply({error:"Method not allowed"},405);
@@ -77,7 +84,7 @@ Deno.serve(async req=>{
  if(input.action==="resolve-barcode"){
   const id=typeof input.id==="string"?input.id:"",pin=input.pin;
   if(!/^[0-9a-f-]{36}$/i.test(id)||!validPin(pin))return reply({error:"Enter the barcode number and a valid 4–8 digit PIN."},400);
-  const ip=req.headers.get("cf-connecting-ip")||"unknown",ipKey=await derive(ip,"king-codes-ip-limit-v1");
+  const ipKey=await clientIpHash(req);if(!ipKey)return reply({error:"PIN verification is temporarily unavailable because the request address could not be verified. Please retry."},503);
   const {data,error}=await admin.from("king_codes_codes").select("id,user_id,label,payload,pin_hash").eq("id",id).eq("code_type","protected_barcode").not("pin_hash","is",null).maybeSingle();
   if(error||!data)return reply({error:"This protected barcode was not found."},404);
   const [salt,expected]=String(data.pin_hash).split(":"),ok=!!salt&&!!expected&&await derive(pin,salt)===expected;
@@ -91,7 +98,7 @@ Deno.serve(async req=>{
  if(input.action==="resolve"){
   const id=typeof input.id==="string"?input.id:"",pin=input.pin;
   if(!/^[0-9a-f-]{36}$/i.test(id)||!validPin(pin))return reply({error:"Enter a valid code and 4–8 digit PIN."},400);
-  const ip=req.headers.get("cf-connecting-ip")||"unknown",ipKey=await derive(ip,"king-codes-ip-limit-v1");
+  const ipKey=await clientIpHash(req);if(!ipKey)return reply({error:"PIN verification is temporarily unavailable because the request address could not be verified. Please retry."},503);
   const {data,error}=await admin.from("king_codes_codes").select("id,user_id,label,payload,pin_hash").eq("id",id).eq("code_type","protected").not("pin_hash","is",null).maybeSingle();
   if(error||!data)return reply({error:"This protected code is unavailable."},404);
   const [salt,expected]=String(data.pin_hash).split(":"),ok=!!salt&&!!expected&&await derive(pin,salt)===expected;
@@ -121,6 +128,28 @@ Deno.serve(async req=>{
   return reply(data);
  }
 
+ if(input.action==="submit-payment"){
+  const user=await userFrom(req);if(!user)return reply({error:"Sign in to submit a payment request."},401);
+  const plan=String(input.plan||""),period=String(input.billing_period||""),amount=Number(input.amount),reference=typeof input.reference==="string"?input.reference.trim().slice(0,160):"";
+  if(!["pro","business"].includes(plan)||!["monthly","yearly"].includes(period)||!Number.isInteger(amount)||amount<1||!reference)return reply({error:"Enter valid payment details."},400);
+  const {data:cfg}=await admin.from("king_codes_billing_config").select("pro_monthly_ngn,pro_yearly_ngn,business_monthly_ngn,business_yearly_ngn,payment_enabled").eq("id",true).single();
+  if(!cfg?.payment_enabled)return reply({error:"Payment submissions are disabled."},403);
+  const expected=plan==="pro"?(period==="yearly"?cfg.pro_yearly_ngn:cfg.pro_monthly_ngn):(period==="yearly"?cfg.business_yearly_ngn:cfg.business_monthly_ngn);
+  if(amount!==Number(expected))return reply({error:"Amount does not match the current plan price."},400);
+  const {data:request,error}=await admin.from("king_codes_payment_requests").insert({user_id:user.id,plan,billing_period:period,amount,payment_reference:reference}).select("id,plan,billing_period,amount,payment_reference,status,created_at").single();
+  if(error||!request)return reply({error:"Could not submit your payment request."},500);
+  const resendKey=Deno.env.get("RESEND_API_KEY");
+  if(resendKey){
+   const profile=await admin.from("king_codes_profiles").select("display_name").eq("user_id",user.id).maybeSingle();
+   const who=profile.data?.display_name||user.user_metadata?.full_name||"King Codes customer";
+   const date=new Date(request.created_at).toLocaleString("en-NG",{timeZone:"Africa/Lagos"});
+   const safeRef=reference.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
+   const html=`<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:28px;color:#171717"><h2>New King Codes payment request</h2><p>A customer has submitted a payment request for your review.</p><p><b>Customer:</b> ${who}<br><b>Email:</b> ${user.email||"Not available"}<br><b>Plan:</b> ${plan.toUpperCase()} · ${period}<br><b>Amount:</b> ₦${amount.toLocaleString("en-NG")}<br><b>Payment reference:</b> ${safeRef}<br><b>Submitted:</b> ${date}</p><p><a href="https://king-codes.vercel.app">Open King Codes Admin</a></p></div>`;
+   const sent=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+resendKey,"Content-Type":"application/json"},body:JSON.stringify({from:"King Codes <no-reply@beaconhillacademy.com.ng>",to:["uchepromiseok@gmail.com"],subject:"New King Codes payment request · "+plan.toUpperCase()+" · ₦"+amount.toLocaleString("en-NG"),html,text:"New payment request\nCustomer: "+who+" ("+(user.email||"email unavailable")+")\nPlan: "+plan+" "+period+"\nAmount: NGN "+amount+"\nReference: "+reference+"\nSubmitted: "+date+"\nReview in the King Codes Admin Control Centre."})});
+   if(!sent.ok)console.error("Payment notification email failed:",await sent.text());
+  } else console.error("RESEND_API_KEY missing; payment notification email not sent.");
+  return reply(request,201);
+ }
  if(input.action==="create-support-ticket"){
   const user=await userFrom(req);if(!user)return reply({error:"Sign in to contact support."},401);
   const subject=typeof input.subject==="string"?input.subject.trim().slice(0,120):"",message=typeof input.message==="string"?input.message.trim().slice(0,4000):"";
