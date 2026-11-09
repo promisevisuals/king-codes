@@ -3,7 +3,7 @@ import { ArrowRight, Building2, Check, Copy, Crown, Download, Eye, EyeOff, LockK
 import { Toaster, toast } from "sonner";
 import { useEffect, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
-import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, deleteAllCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
+import { addEmployee, adminListPayments, adminReviewPayment, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, deleteAllCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, requestPasswordReset, updatePassword, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -165,6 +165,10 @@ function Home() {
   const [accountEmail, setAccountEmail] = useState("");
   const [accountPassword, setAccountPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [recoveryToken, setRecoveryToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [generationRequested, setGenerationRequested] = useState(false);
   const [showSavedCodes, setShowSavedCodes] = useState(false);
   const [accountMessage, setAccountMessage] = useState("");
@@ -230,6 +234,15 @@ function Home() {
     }
     setCanShare(typeof navigator.share === "function");
     setSession(getSession());
+    const authParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    if (authParams.get("type") === "recovery" && authParams.get("access_token")) {
+      setRecoveryToken(authParams.get("access_token") || "");
+      setAccountOpen(true);
+      setAccountMode("signin");
+      setForgotMode(true);
+      window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+      toast.info("Set a new password for your account.", { duration: 4000 });
+    }
     void getBillingConfig().then(setBillingConfig).catch((error) => setBillingMessage(error instanceof Error ? error.message : "Pricing is temporarily unavailable."));
     const protectedId = new URLSearchParams(window.location.search).get("protected");
     if (protectedId) setProtectedCodeId(protectedId);
@@ -345,6 +358,21 @@ function Home() {
   }, [selectedOrg]);
 
   
+  async function handlePasswordReset() {
+    try {
+      if (recoveryToken) {
+        if (newPassword.length < 6) throw new Error("Use at least 6 characters for your new password.");
+        await updatePassword(recoveryToken, newPassword);
+        setRecoveryToken(""); setNewPassword(""); setForgotMode(false); setAccountPassword("");
+        toast.success("Password changed successfully. You can now sign in.", { duration: 3500 });
+      } else {
+        if (!accountEmail.trim()) throw new Error("Enter your account email address first.");
+        await requestPasswordReset(accountEmail.trim());
+        toast.success("If an account exists for that email, a password reset link has been sent.", { duration: 4000 });
+      }
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Password reset failed.", { duration: 3500 }); }
+  }
+
   async function handleAccount() {
     setAccountMessage("");
     try {
@@ -591,12 +619,14 @@ function Home() {
           {session ? <button type="button" onClick={() => { signOut(); setSession(null); setAccountMessage("Signed out."); }} className="rounded-lg bg-paper px-3 py-2 text-sm font-semibold text-ink">Sign out</button> : <button type="button" onClick={() => setAccountOpen((v) => !v)} className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-on-accent">{accountOpen ? "Close" : "Sign in / Join"}</button>}
         </div>
         {accountOpen && !session ? <div className="mt-4 space-y-3 border-t border-line pt-4">
-          <div className="grid grid-cols-2 gap-2"><ModeButton pressed={accountMode === "signin"} onClick={() => { setAccountMode("signin"); setOtpPending(false); setSignupOtp(""); setAccountMessage(""); }}>Sign in</ModeButton><ModeButton pressed={accountMode === "signup"} onClick={() => { setAccountMode("signup"); setOtpPending(false); setSignupOtp(""); setAccountMessage(""); }}>Create account</ModeButton></div>
-          {accountMode === "signup" && !otpPending ? <input value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="Full name" autoComplete="name" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent" /> : null}
-          <input type="email" autoComplete="email" value={accountEmail} onChange={(e) => setAccountEmail(e.target.value)} placeholder="Email address" disabled={otpPending} className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent disabled:opacity-60" />
+          {!forgotMode && !recoveryToken ? <div className="grid grid-cols-2 gap-2"><ModeButton pressed={accountMode === "signin"} onClick={() => { setAccountMode("signin"); setOtpPending(false); setSignupOtp(""); setAccountMessage(""); }}>Sign in</ModeButton><ModeButton pressed={accountMode === "signup"} onClick={() => { setAccountMode("signup"); setOtpPending(false); setSignupOtp(""); setAccountMessage(""); }}>Create account</ModeButton></div> : <p className="font-semibold text-ink">{recoveryToken ? "Choose a new password" : "Reset your password"}</p>}
+          {!forgotMode && !recoveryToken && accountMode === "signup" && !otpPending ? <input value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="Full name" autoComplete="name" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent" /> : null}
+          {!recoveryToken ? <input type="email" autoComplete="email" value={accountEmail} onChange={(e) => setAccountEmail(e.target.value)} placeholder="Email address" disabled={otpPending} className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 text-ink outline-none transition focus:border-accent disabled:opacity-60" /> : null}
           {accountMode === "signup" && otpPending ? <div className="space-y-2"><p className="text-sm text-mute">Enter the 6-digit code sent to your email.</p><div className="relative flex gap-2" onClick={(e) => (e.currentTarget.querySelector("input") as HTMLInputElement | null)?.focus()}><input aria-label="6-digit email verification code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]*" maxLength={6} value={signupOtp} onChange={(e) => setSignupOtp(e.target.value.replace(/\D/g, "").slice(0,6))} className="absolute inset-0 z-10 h-full w-full opacity-[0.02]" /><div className="pointer-events-none flex w-full gap-2">{Array.from({length:6},(_,i)=><div key={i} className="flex h-12 flex-1 items-center justify-center rounded-xl border border-line bg-paper text-lg font-bold text-ink">{signupOtp[i] || ""}</div>)}</div></div><button type="button" onClick={() => { setOtpPending(false); setSignupOtp(""); setAccountMessage(""); }} className="text-sm font-semibold text-accent">Change email</button></div> : null}
-          {(!otpPending || accountMode === "signin") ? <div className="relative"><input type={showPassword ? "text" : "password"} autoComplete={accountMode === "signin" ? "current-password" : "new-password"} value={accountPassword} onChange={(e) => setAccountPassword(e.target.value)} placeholder="Password (at least 6 characters)" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 pr-12 text-ink outline-none transition focus:border-accent" /><button type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? "Hide password" : "Show password"} title={showPassword ? "Hide password" : "Show password"} className="absolute inset-y-0 right-2 grid w-10 place-items-center rounded-lg text-mute hover:text-accent">{showPassword ? <EyeOff className="size-5" /> : <Eye className="size-5" />}</button></div> : null}
-          <button type="button" onClick={() => void handleAccount()} className="min-h-12 w-full rounded-xl bg-accent font-semibold text-on-accent transition hover:opacity-90">{accountMode === "signin" ? "Sign in" : otpPending ? "Verify code" : "Send verification code"}</button>
+          {!forgotMode && !recoveryToken && (!otpPending || accountMode === "signin") ? <div className="relative"><input type={showPassword ? "text" : "password"} autoComplete={accountMode === "signin" ? "current-password" : "new-password"} value={accountPassword} onChange={(e) => setAccountPassword(e.target.value)} placeholder="Password (at least 6 characters)" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 pr-12 text-ink outline-none transition focus:border-accent" /><button type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? "Hide password" : "Show password"} title={showPassword ? "Hide password" : "Show password"} className="absolute inset-y-0 right-2 grid w-10 place-items-center rounded-lg text-mute hover:text-accent">{showPassword ? <EyeOff className="size-5" /> : <Eye className="size-5" />}</button></div> : null}
+          {recoveryToken ? <div className="relative"><input type={showNewPassword ? "text" : "password"} value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="New password (at least 6 characters)" className="min-h-12 w-full rounded-xl border border-line bg-paper px-4 pr-12 text-ink"/><button type="button" onClick={() => setShowNewPassword(v => !v)} aria-label={showNewPassword ? "Hide new password" : "Show new password"} className="absolute inset-y-0 right-2 grid w-10 place-items-center text-mute">{showNewPassword ? <EyeOff className="size-5"/> : <Eye className="size-5"/>}</button></div> : null}
+          {forgotMode || recoveryToken ? <button type="button" onClick={() => void handlePasswordReset()} className="min-h-12 w-full rounded-xl bg-accent font-semibold text-on-accent">{recoveryToken ? "Save new password" : "Send reset link"}</button> : <button type="button" onClick={() => void handleAccount()} className="min-h-12 w-full rounded-xl bg-accent font-semibold text-on-accent transition hover:opacity-90">{accountMode === "signin" ? "Sign in" : otpPending ? "Verify code" : "Send verification code"}</button>}
+          {!recoveryToken && accountMode === "signin" && !otpPending ? <button type="button" onClick={() => setForgotMode(v => !v)} className="text-sm font-semibold text-accent">{forgotMode ? "Back to sign in" : "Forgot password?"}</button> : null}
         </div> : null}
         {session ? <div className="mt-3 space-y-2">
           <div className="flex gap-2"><input value={saveLabel} onChange={(e) => setSaveLabel(e.target.value)} placeholder="Code name" className="min-h-10 min-w-0 flex-1 rounded-lg bg-paper px-3 text-sm text-ink" /><button type="button" disabled={!message.trim() || saving} onClick={() => void handleSaveCode()} className="rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent disabled:opacity-40">Save code</button></div>
