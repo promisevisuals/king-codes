@@ -333,6 +333,19 @@ function Home() {
     }
   }, [dataUrl, note, generationRequested, mode]);
 
+  async function shareApp() {
+    const shareData = { title: "King Codes", text: "Create and share QR codes and barcodes with King Codes.", url: window.location.origin };
+    try {
+      if (navigator.share) await navigator.share(shareData);
+      else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareData.url);
+        toast.success("King Codes link copied. Share it with your friends.");
+      } else window.prompt("Copy the King Codes link:", shareData.url);
+    } catch (error) {
+      if (error instanceof Error && error.name !== "AbortError") toast.error("Could not open the share menu. Please copy the app link.");
+    }
+  }
+
   async function copyGeneratedCode() {
     if (!dataUrl) return;
     try {
@@ -653,7 +666,9 @@ function Home() {
               <h1 className="mt-1 font-display text-4xl tracking-tight text-balance text-accent sm:text-5xl">King Codes</h1>
             </div>
           </div>
-          <span className="text-xs font-medium text-mute">{session ? "Your workspace" : "QR & barcode studio"}</span>
+          <button type="button" onClick={() => void shareApp()} className="inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl border border-line bg-card px-3 text-sm font-semibold text-ink shadow-card hover:border-accent" aria-label="Share King Codes">
+            <Share2 className="size-4 text-accent" /> <span>Share app</span>
+          </button>
         </div>
         <p className="mt-2 max-w-2xl text-pretty text-mute">
           Create QR codes and barcodes for everyday life, communities and businesses.
