@@ -107,7 +107,7 @@ function printCode(dataUrl: string) {
   }
   doc.open();
   doc.write(
-    `<!doctype html><html><head><title>King Codes</title><style>html,body{margin:0;height:100%}body{display:flex;align-items:center;justify-content:center}img{width:320px;height:auto}</style></head><body><img alt="Message code" src="${dataUrl}"></body></html>`,
+    `<!doctype html><html><head><title>King Codes</title><style>@page{size:A4;margin:10mm}html,body{margin:0;min-height:277mm}body{display:flex;align-items:center;justify-content:center}img{display:block;width:100%;max-width:180mm;max-height:257mm;height:auto;object-fit:contain}</style></head><body><img alt="Message code" src="${dataUrl}"></body></html>`,
   );
   doc.close();
   const image = doc.querySelector("img");
