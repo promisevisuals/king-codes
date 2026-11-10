@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { ArrowRight, Building2, Check, Copy, Crown, Download, Eye, EyeOff, LockKeyhole, Printer, ScanLine, Share2, ShieldCheck, Sparkles, Upload } from "lucide-react";
 import { Toaster, toast } from "sonner";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { barcodeBlockReason, lengthLabel } from "@/lib/code-limits";
 import { addEmployee, adminReviewPayment, adminGetOverview, adminSetSubscription, adminUpdateTicket, adminUpdateBilling, createSupportTicket, type KCAdminOverview, createOrganisation, createProtectedCode, createDynamicLink, updateDynamicLink, listDynamicLinks, getAnalytics, getAttendanceReport, getBillingConfig, getSession, getSubscription, listCodes, deleteCode, deleteAllCodes, listEmployees, listOrganisations, markAttendance, resolveProtectedCode, createProtectedBarcode, resolveProtectedBarcode, saveCode, signIn, signOut, signUp, verifySignupOtp, requestPasswordReset, updatePassword, listInventoryProducts, createInventoryProduct, adjustInventoryStock, type KCInventoryProduct, type KCBillingConfig, type KCDynamicLink, type KCEmployee, type KCOrganisation, type KCPaymentRequest, type KCSession, type SavedCode } from "@/lib/king-codes-api";
 
@@ -156,6 +156,11 @@ function Home() {
   const [message, setMessage] = useState("");
   const [decodedQr, setDecodedQr] = useState("");
   const [decodeBusy, setDecodeBusy] = useState(false);
+  const [cameraBusy, setCameraBusy] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const cameraFrameRef = useRef<number | null>(null);
   const [whatsappLink,setWhatsappLink]=useState("");
   const [whatsappMessage,setWhatsappMessage]=useState("");
   const [outputPayload,setOutputPayload] = useState<string | null>(null);
@@ -407,6 +412,53 @@ function Home() {
       setDecodeBusy(false);
     }
   }
+
+  function stopQrCamera() {
+    if (cameraFrameRef.current !== null) cancelAnimationFrame(cameraFrameRef.current);
+    cameraFrameRef.current = null;
+    cameraStreamRef.current?.getTracks().forEach(track => track.stop());
+    cameraStreamRef.current = null;
+    if (cameraVideoRef.current) cameraVideoRef.current.srcObject = null;
+    setCameraBusy(false);
+  }
+  async function startQrCamera() {
+    setCameraError(""); setDecodedQr("");
+    if (!navigator.mediaDevices?.getUserMedia) { setCameraError("Camera access requires HTTPS and a supported browser."); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+      cameraStreamRef.current = stream;
+      const video = cameraVideoRef.current;
+      if (!video) { stream.getTracks().forEach(t=>t.stop()); return; }
+      video.srcObject = stream; await video.play(); setCameraBusy(true);
+      const Ctor=(globalThis as unknown as {BarcodeDetector?:new(o?:{formats?:string[]})=>{detect:(src:HTMLVideoElement)=>Promise<Array<{rawValue:string}>>}}).BarcodeDetector;
+      const detector=Ctor?new Ctor({formats:["qr_code"]}):null;
+      const canvas=document.createElement("canvas"); const ctx=canvas.getContext("2d",{willReadFrequently:true});
+      const scan=async()=>{
+        if(!cameraStreamRef.current)return;
+        try {
+          let value="";
+          if(detector){const hits=await detector.detect(video);value=hits[0]?.rawValue||"";}
+          else if(ctx&&video.videoWidth){
+            canvas.width=video.videoWidth;canvas.height=video.videoHeight;ctx.drawImage(video,0,0,canvas.width,canvas.height);
+            const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+            const w=window as Window & {jsQR?:(d:Uint8ClampedArray,w:number,h:number,o?:{inversionAttempts?:string})=>{data:string}|null};
+            if(!w.jsQR){
+              await new Promise<void>((resolve,reject)=>{
+                const existing=document.querySelector<HTMLScriptElement>('script[data-king-codes-jsqr="1"]');
+                if(existing){if(w.jsQR)resolve();else{existing.addEventListener("load",()=>resolve(),{once:true});existing.addEventListener("error",()=>reject(new Error("QR scanner could not load.")),{once:true});}return;}
+                const script=document.createElement("script");script.src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js";script.async=true;script.dataset.kingCodesJsqr="1";script.onload=()=>resolve();script.onerror=()=>reject(new Error("QR scanner could not load."));document.head.appendChild(script);
+              });
+            }
+            value=w.jsQR?.(pixels.data,pixels.width,pixels.height,{inversionAttempts:"attemptBoth"})?.data||"";
+          }
+          if(value){setDecodedQr(value);stopQrCamera();toast.success("QR code scanned successfully.");return;}
+        }catch{/* keep scanning */}
+        if(cameraStreamRef.current)cameraFrameRef.current=requestAnimationFrame(()=>{void scan();});
+      };
+      cameraFrameRef.current=requestAnimationFrame(()=>{void scan();});
+    }catch(e){stopQrCamera();setCameraError(e instanceof Error?e.message:"Could not access the camera. Check browser permissions.");}
+  }
+  useEffect(()=>()=>{if(cameraFrameRef.current!==null)cancelAnimationFrame(cameraFrameRef.current);cameraStreamRef.current?.getTracks().forEach(t=>t.stop());},[]);
 
   async function shareApp() {
     const shareData = { title: "King Codes", text: "Create and share QR codes and barcodes with King Codes.", url: window.location.origin };
@@ -758,11 +810,12 @@ function Home() {
             <p className="text-sm text-mute">Upload a QR image from your phone. No second device needed.</p>
           </div>
         </div>
-        <label className="mt-4 flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-paper px-4 py-3 text-sm font-semibold text-ink transition hover:border-accent">
-          <Upload className="size-4 text-accent" />
-          {decodeBusy ? "Reading QR code…" : "Choose QR image"}
-          <input type="file" accept="image/*" className="sr-only" disabled={decodeBusy} onChange={e => { void decodeQrImage(e.target.files?.[0]); e.currentTarget.value = ""; }} />
-        </label>
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-paper px-4 py-3 text-sm font-semibold text-ink hover:border-accent"><Upload className="size-4 text-accent"/>{decodeBusy?"Reading QR code…":"Upload QR image"}<input type="file" accept="image/*" className="sr-only" disabled={decodeBusy||cameraBusy} onChange={e=>{void decodeQrImage(e.target.files?.[0]);e.currentTarget.value="";}}/></label>
+          <button type="button" onClick={()=>cameraBusy?stopQrCamera():void startQrCamera()} disabled={decodeBusy} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-on-accent disabled:opacity-50"><ScanLine className="size-4"/>{cameraBusy?"Stop camera":"Scan with camera"}</button>
+        </div>
+        {cameraError?<p className="mt-2 text-sm text-red-600">{cameraError}</p>:null}
+        {cameraBusy?<div className="mt-3 overflow-hidden rounded-xl border border-line bg-black"><video ref={cameraVideoRef} autoPlay muted playsInline className="max-h-72 w-full object-contain"/><p className="px-3 py-2 text-center text-xs text-white">Point your camera at a QR code</p></div>:<video ref={cameraVideoRef} className="hidden" autoPlay muted playsInline/>}
         {decodedQr ? (
           <div className="mt-3 rounded-xl border border-line bg-paper p-3">
             <p className="text-xs font-bold uppercase tracking-wide text-accent">Decoded result</p>
