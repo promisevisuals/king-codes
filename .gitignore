@@ -1,11 +1,11 @@
 node_modules/
+dist/
+.output/
+.nitro/
+.tanstack/
 .env
 .env.*
 !.env.example
 .vercel/
-.grok/
-artifacts/
-attachments/
-screenshots/
 *.log
 .DS_Store

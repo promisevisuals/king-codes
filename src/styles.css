@@ -2,57 +2,172 @@
 @import "@fontsource/fraunces/latin-600.css";
 @import "@fontsource/source-sans-3/latin-400.css";
 @import "@fontsource/source-sans-3/latin-600.css";
+@import "@fontsource/source-sans-3/latin-700.css";
 
+/*
+  King Codes design tokens
+  Onyx #17131F · Gold #D4A63A · Ivory #FAF8F3 · Porcelain #FFFFFF · Line #E7E1D4 · Mute #6B6577
+*/
 @theme {
-  --color-paper: #f3efe6;
-  --color-card: #fffdf8;
-  --color-ink: #1c1915;
-  --color-mute: #6d655c;
-  --color-line: #e4ddd2;
-  --color-accent: #0f6b4f;
-  --color-on-accent: #f3fff8;
-  --color-warn: #9a3412;
-  --color-code: #ffffff;
+  --color-paper: #faf8f3;
+  --color-card: #ffffff;
+  --color-sunk: #f3f0e8;
+  --color-ink: #17131f;
+  --color-mute: #6b6577;
+  --color-line: #e7e1d4;
+  --color-onyx: #17131f;
+  --color-onyx-2: #221c2d;
+  --color-gold: #d4a63a;
+  --color-gold-deep: #9a7417;
+  --color-gold-soft: #f6ecd2;
+  --color-on-gold: #17131f;
+  --color-ok: #1f7a55;
+  --color-ok-soft: #e3f3ea;
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+  --color-warn: #9a5b06;
+  --color-warn-soft: #fdf1dc;
   --font-sans: "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Fraunces", ui-serif, Georgia, serif;
-  --shadow-card: 0 0 0 1px rgba(28, 25, 21, 0.08), 0 1px 2px rgba(28, 25, 21, 0.04);
+  --shadow-card: 0 1px 0 rgba(23, 19, 31, 0.04), 0 0 0 1px rgba(23, 19, 31, 0.06);
+  --shadow-lift: 0 12px 32px -12px rgba(23, 19, 31, 0.28);
 }
 
 @layer base {
-  button:not(:disabled),
-  [role="button"]:not(:disabled) {
-    cursor: pointer;
-  }
-
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    background: var(--color-paper);
+    color: var(--color-ink);
+    color-scheme: light;
   }
-
+  body {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled),
+  label[for] {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 2px;
+  }
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
     *::after {
       transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
     }
   }
 }
 
+/* Dark: follows the system unless the person picked a theme in Account */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --color-paper: #101613;
-    --color-card: #18231d;
-    --color-ink: #e8f1ec;
-    --color-mute: #9db0a6;
-    --color-line: #2c3b33;
-    --color-accent: #4cc79b;
-    --color-on-accent: #062117;
-    --color-warn: #fdba74;
-    --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  :root:not([data-theme="light"]) {
+    --color-paper: #0f0c14;
+    --color-card: #17131f;
+    --color-sunk: #1e1928;
+    --color-ink: #f2eee6;
+    --color-mute: #a69fb2;
+    --color-line: #2c2638;
+    --color-gold: #e2b955;
+    --color-gold-deep: #e8c46c;
+    --color-gold-soft: #2e2716;
+    --color-ok: #4cc79b;
+    --color-ok-soft: #10261d;
+    --color-danger: #f28b82;
+    --color-danger-soft: #2c1414;
+    --color-warn: #f3b562;
+    --color-warn-soft: #2b2010;
+    --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.06);
+    color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --color-paper: #0f0c14;
+  --color-card: #17131f;
+  --color-sunk: #1e1928;
+  --color-ink: #f2eee6;
+  --color-mute: #a69fb2;
+  --color-line: #2c2638;
+  --color-gold: #e2b955;
+  --color-gold-deep: #e8c46c;
+  --color-gold-soft: #2e2716;
+  --color-ok: #4cc79b;
+  --color-ok-soft: #10261d;
+  --color-danger: #f28b82;
+  --color-danger-soft: #2c1414;
+  --color-warn: #f3b562;
+  --color-warn-soft: #2b2010;
+  --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.06);
+  color-scheme: dark;
 }
 
 .page-safe {
-  padding-top: max(1.5rem, env(safe-area-inset-top));
-  padding-bottom: max(2.5rem, env(safe-area-inset-bottom));
+  padding-top: max(1rem, env(safe-area-inset-top));
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+}
+.pb-tabbar {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+}
+.tabbar-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Checkerboard behind transparent previews */
+.checker {
+  background-image:
+    linear-gradient(45deg, var(--color-sunk) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--color-sunk) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--color-sunk) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--color-sunk) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+/* The one orchestrated moment: the hero QR assembling itself */
+@keyframes kc-module-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.kc-assemble rect,
+.kc-assemble circle,
+.kc-assemble path {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: kc-module-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes kc-scanline {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(calc(var(--scan-h, 240px) - 4px));
+  }
+}
+.kc-scanline {
+  animation: kc-scanline 2.4s ease-in-out infinite;
+}
+.kc-assemble svg > path:nth-of-type(2) {
+  animation-delay: 0.15s;
+}
+.kc-assemble svg > path:nth-of-type(3) {
+  animation-delay: 0.3s;
 }
