@@ -159,3 +159,13 @@ export async function adjustInventoryStock(productId: string, delta: number, rea
     body: JSON.stringify({ p_product_id: productId, p_delta: delta, p_reason: reason }),
   });
 }
+
+/** Products in your inventory whose barcode (or SKU) matches a scanned value. */
+export async function findInventoryByBarcode(value: string) {
+  const v = value.trim();
+  const alt = v.length === 12 ? `0${v}` : v.length === 13 && v.startsWith("0") ? v.slice(1) : v;
+  const q = (x: string) => encodeURIComponent(`"${x.replace(/"/g, "")}"`);
+  return rest<KCInventoryProduct[]>(
+    `king_codes_inventory_products?select=${PRODUCT}&or=(barcode_value.in.(${q(v)},${q(alt)}),sku.eq.${q(v)})&limit=5`,
+  );
+}

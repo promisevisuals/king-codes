@@ -1,7 +1,9 @@
 /**
  * Decode QR codes and barcodes from images or the camera.
- * Uses the browser's native BarcodeDetector where available, and the bundled jsQR decoder otherwise
- * (bundled with the app, so scanning keeps working offline).
+ * 1. The browser's native BarcodeDetector where available (fast, most Android phones).
+ * 2. jsQR for QR codes everywhere else.
+ * 3. ZXing for product barcodes (EAN, UPC, Code 128, Code 39, ITF…) on iPhone, desktop and phones
+ *    whose native detector lacks them. Loaded on demand and bundled, so it works offline.
  */
 
 type Detector = { detect: (source: CanvasImageSource) => Promise<Array<{ rawValue: string; format?: string }>> };
@@ -10,7 +12,7 @@ type DetectorCtor = {
   getSupportedFormats?: () => Promise<string[]>;
 };
 
-const WANTED = ["qr_code", "code_128", "ean_13", "ean_8", "upc_a", "upc_e", "code_39", "itf", "data_matrix"];
+const WANTED = ["qr_code", "code_128", "ean_13", "ean_8", "upc_a", "upc_e", "code_39", "code_93", "itf", "codabar", "data_matrix", "pdf417"];
 
 let detectorPromise: Promise<Detector | null> | null = null;
 
@@ -41,6 +43,89 @@ function loadJsQr(): Promise<JsQr> {
 export type ScanHit = { value: string; format: string };
 
 const work = typeof document !== "undefined" ? document.createElement("canvas") : null;
+const band = typeof document !== "undefined" ? document.createElement("canvas") : null;
+
+/* ---------- ZXing (barcodes) ---------- */
+
+type ZxingDecode = (lum: Uint8ClampedArray, width: number, height: number, globalBinarizer: boolean) => ScanHit | null;
+let zxingPromise: Promise<ZxingDecode> | null = null;
+
+function loadZxing(): Promise<ZxingDecode> {
+  if (!zxingPromise) {
+    zxingPromise = import("@zxing/library")
+      .then((mod) => {
+        // Works whether the bundler hands us the ES module or a CommonJS default export.
+        const Z = ((mod as { MultiFormatReader?: unknown }).MultiFormatReader ? mod : (mod as unknown as { default: typeof mod }).default) as typeof mod;
+        if (typeof Z?.MultiFormatReader !== "function") throw new Error("Barcode decoder failed to load.");
+        const F = Z.BarcodeFormat;
+        const hints = new Map<unknown, unknown>();
+        hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.CODE_93, F.ITF, F.CODABAR, F.DATA_MATRIX]);
+        hints.set(Z.DecodeHintType.TRY_HARDER, true);
+        const reader = new Z.MultiFormatReader();
+        reader.setHints(hints as never);
+        return (lum: Uint8ClampedArray, width: number, height: number, globalBinarizer: boolean) => {
+          try {
+            const source = new Z.RGBLuminanceSource(lum, width, height);
+            const binarizer = globalBinarizer ? new Z.GlobalHistogramBinarizer(source) : new Z.HybridBinarizer(source);
+            const result = reader.decodeWithState(new Z.BinaryBitmap(binarizer));
+            const text = result?.getText();
+            if (!text) return null;
+            const name = String(F[result.getBarcodeFormat()] ?? "barcode").toLowerCase();
+            return { value: text, format: name === "pdf_417" ? "pdf417" : name };
+          } catch {
+            return null; // NotFoundException, checksum or format errors: nothing readable in this frame
+          } finally {
+            reader.reset();
+          }
+        };
+      })
+      .catch((e) => {
+        zxingPromise = null;
+        throw e;
+      });
+  }
+  return zxingPromise;
+}
+
+/** Grayscale the centre of the frame (where people aim) and try ZXing, optionally rotated 90°. */
+async function decodeBarcode(source: CanvasImageSource, width: number, height: number, attempt: number): Promise<ScanHit | null> {
+  if (!band || !width || !height) return null;
+  const decode = await loadZxing().catch(() => null);
+  if (!decode) return null;
+  const rotate = attempt % 4 === 3;
+  // Crop: most of the width, the middle 60% of the height. Barcodes need horizontal detail.
+  const cw = Math.round(width * 0.9);
+  const ch = Math.round(height * 0.6);
+  const sx = Math.round((width - cw) / 2);
+  const sy = Math.round((height - ch) / 2);
+  const scale = Math.min(1, 1280 / cw);
+  const w = Math.max(1, Math.round(cw * scale));
+  const h = Math.max(1, Math.round(ch * scale));
+  band.width = rotate ? h : w;
+  band.height = rotate ? w : h;
+  const ctx = band.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.save();
+  if (rotate) {
+    ctx.translate(h, 0);
+    ctx.rotate(Math.PI / 2);
+  }
+  ctx.drawImage(source, sx, sy, cw, ch, 0, 0, w, h);
+  ctx.restore();
+  const { data } = ctx.getImageData(0, 0, band.width, band.height);
+  const lum = new Uint8ClampedArray(band.width * band.height);
+  for (let i = 0, j = 0; j < lum.length; i += 4, j += 1) lum[j] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+  return decode(lum, band.width, band.height, attempt % 2 === 1);
+}
+
+/** Full-image ZXing pass for photos: no crop, both binarizers, both orientations. */
+async function decodeBarcodeWhole(source: CanvasImageSource, width: number, height: number): Promise<ScanHit | null> {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const hit = await decodeBarcode(source, width, height, attempt === 2 ? 3 : attempt);
+    if (hit) return hit;
+  }
+  return null;
+}
 
 async function decodePixels(source: CanvasImageSource, width: number, height: number): Promise<ScanHit | null> {
   if (!work || !width || !height) return null;
@@ -56,6 +141,12 @@ async function decodePixels(source: CanvasImageSource, width: number, height: nu
   return hit?.data ? { value: hit.data, format: "qr_code" } : null;
 }
 
+let frame = 0;
+
+/**
+ * One scan attempt. Camera frames alternate between QR (jsQR) and barcode (ZXing) passes so each
+ * frame stays fast; photos get every decoder.
+ */
 export async function scanSource(source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement): Promise<ScanHit | null> {
   const detector = await nativeDetector();
   if (detector) {
@@ -63,12 +154,22 @@ export async function scanSource(source: HTMLVideoElement | HTMLImageElement | H
       const hits = await detector.detect(source);
       if (hits[0]?.rawValue) return { value: hits[0].rawValue, format: hits[0].format || "qr_code" };
     } catch {
-      /* fall through to jsQR */
+      /* fall through to the bundled decoders */
     }
   }
   const width = source instanceof HTMLVideoElement ? source.videoWidth : source instanceof HTMLImageElement ? source.naturalWidth : source.width;
   const height = source instanceof HTMLVideoElement ? source.videoHeight : source instanceof HTMLImageElement ? source.naturalHeight : source.height;
-  return decodePixels(source, width, height);
+  if (source instanceof HTMLVideoElement) {
+    frame += 1;
+    if (frame % 3 === 0) return decodePixels(source, width, height);
+    return decodeBarcode(source, width, height, frame);
+  }
+  return (await decodePixels(source, width, height)) ?? (await decodeBarcodeWhole(source, width, height));
+}
+
+/** Start loading the barcode decoder early, e.g. when the camera opens. */
+export function warmUpBarcodeDecoder() {
+  void loadZxing().catch(() => undefined);
 }
 
 export async function scanFile(file: File): Promise<ScanHit | null> {
