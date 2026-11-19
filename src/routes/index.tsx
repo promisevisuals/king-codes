@@ -4,6 +4,7 @@ import { Check, Minus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { CrownMark, Wordmark } from "@/components/brand";
 import { Button } from "@/components/ui";
+import { InstallPrompt, isStandalone, ShareAppButton } from "@/components/install-prompt";
 import { BUSINESS_FEATURES, PRO_FEATURES } from "@/components/upgrade-dialog";
 import { naira, useApp } from "@/lib/app-state";
 import { normaliseUrl } from "@/lib/qr/content";
@@ -23,6 +24,8 @@ function Landing() {
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("protected");
     if (id && /^[0-9a-f-]{36}$/i.test(id)) window.location.replace(`/s/${id}`);
+    // The home-screen app (including copies installed before the redesign) opens straight into the app.
+    else if (isStandalone()) window.location.replace("/app");
   }, []);
 
   const svg = useMemo(() => {
@@ -52,11 +55,14 @@ function Landing() {
             Questions
           </a>
         </nav>
-        <Link to="/app">
-          <Button variant="primary" size="sm">
-            {session ? "Open the app" : "Start free"}
-          </Button>
-        </Link>
+        <div className="flex items-center gap-2">
+          <ShareAppButton label={false} />
+          <Link to="/app">
+            <Button variant="primary" size="sm">
+              {session ? "Open the app" : "Start free"}
+            </Button>
+          </Link>
+        </div>
       </header>
 
       {/* Hero: the product is the headline. */}
@@ -229,6 +235,7 @@ function Landing() {
           <p>© {new Date().getFullYear()} King Codes. Made in Nigeria.</p>
         </div>
       </footer>
+      <InstallPrompt />
     </div>
   );
 }

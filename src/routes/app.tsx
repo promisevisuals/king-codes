@@ -4,6 +4,7 @@ import { Building2, CircleUserRound, FolderKanban, QrCode, ScanLine, ShieldCheck
 import { useEffect } from "react";
 import { AppIcon, Wordmark } from "@/components/brand";
 import { UpgradeDialog } from "@/components/upgrade-dialog";
+import { InstallPrompt, ShareAppButton } from "@/components/install-prompt";
 import { useApp } from "@/lib/app-state";
 
 export const Route = createFileRoute("/app")({ component: AppLayout });
@@ -28,9 +29,22 @@ function AppLayout() {
   const isActive = useActive();
 
   useEffect(() => {
-    if ("serviceWorker" in navigator && window.location.protocol === "https:") {
-      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => undefined);
-    }
+    if (!("serviceWorker" in navigator) || window.location.protocol !== "https:") return;
+    // When a new version is deployed, the new service worker takes over and the app reloads once,
+    // so people who installed King Codes always get the latest features.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    const onChange = () => {
+      if (!hadController || reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener("controllerchange", onChange);
+    navigator.serviceWorker
+      .register("/sw.js", { scope: "/", updateViaCache: "none" })
+      .then((reg) => reg.update())
+      .catch(() => undefined);
+    return () => navigator.serviceWorker.removeEventListener("controllerchange", onChange);
   }, []);
 
   const planLabel = isAdmin ? "Administrator" : plan === "business" ? "Business plan" : plan === "pro" ? "Pro plan" : "Free plan";
@@ -72,6 +86,9 @@ function AppLayout() {
             </Link>
           ) : null}
         </nav>
+        <div className="mt-6 px-1">
+          <ShareAppButton tone="dark" />
+        </div>
         <div className="mt-auto rounded-2xl bg-onyx-2 p-4">
           <p className="text-sm font-semibold text-[#FAF8F3]">{session ? planLabel : "Not signed in"}</p>
           <p className="mt-0.5 truncate text-xs text-[#A69FB2]">{session?.user.email || "Codes are free to make and download."}</p>
@@ -93,6 +110,8 @@ function AppLayout() {
           <AppIcon className="size-8" />
           <span className="font-display text-lg text-ink">King Codes</span>
         </Link>
+        <div className="flex items-center gap-2">
+        <ShareAppButton label={false} />
         {isAdmin ? (
           <Link to="/app/admin" className="rounded-full bg-sunk px-3 py-1.5 text-sm font-semibold text-ink">
             Admin
@@ -104,6 +123,7 @@ function AppLayout() {
         ) : (
           <span className="rounded-full bg-gold-soft px-3 py-1.5 text-sm font-bold text-gold-deep">{plan === "business" ? "Business" : "Pro"}</span>
         )}
+        </div>
       </header>
 
       <main className="pb-tabbar min-w-0 px-4 pt-5 sm:px-6 lg:px-10 lg:pb-12 lg:pt-10">
@@ -135,6 +155,7 @@ function AppLayout() {
       </nav>
 
       <UpgradeDialog />
+      <InstallPrompt aboveTabBar />
     </div>
   );
 }

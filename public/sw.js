@@ -1,6 +1,6 @@
 /* King Codes service worker: app shell offline, network first for pages, cache first for built assets. */
-const CACHE_NAME = "king-codes-shell-v2";
-const APP_SHELL = ["/app", "/favicon.svg", "/icon-192.png", "/manifest.webmanifest"];
+const CACHE_NAME = "king-codes-shell-v3";
+const APP_SHELL = ["/app", "/", "/favicon.svg", "/icon-192.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

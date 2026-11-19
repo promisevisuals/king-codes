@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button, Field, Input, Notice, PageHeader, Panel, Segmented, Textarea } from "@/components/ui";
 import { BUSINESS_FEATURES, PRO_FEATURES } from "@/components/upgrade-dialog";
+import { isStandalone, promptInstall, ShareAppButton, useInstallAvailable } from "@/components/install-prompt";
 import { createSupportTicket, submitPayment } from "@/lib/api/account";
 import { requestPasswordReset, signIn, signOut, signUp, updatePassword, verifySignupOtp } from "@/lib/api/auth";
 import { isConfigured } from "@/lib/api/core";
@@ -292,24 +293,16 @@ function Profile() {
 }
 
 function InstallCard() {
-  const [prompt, setPrompt] = useState<(Event & { prompt: () => Promise<void> }) | null>(null);
+  const canPrompt = useInstallAvailable();
   const [installed, setInstalled] = useState(false);
-  useEffect(() => {
-    setInstalled(window.matchMedia("(display-mode: standalone)").matches);
-    const onPrompt = (e: Event) => {
-      e.preventDefault();
-      setPrompt(e as Event & { prompt: () => Promise<void> });
-    };
-    window.addEventListener("beforeinstallprompt", onPrompt);
-    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
-  }, []);
+  useEffect(() => setInstalled(isStandalone()), []);
   const ios = typeof navigator !== "undefined" && /iPhone|iPad|iPod/.test(navigator.userAgent);
   return (
     <Panel title="Install the app" description="King Codes works like a normal app from your home screen, and scanning works offline.">
       {installed ? (
         <Notice tone="ok">Installed on this device.</Notice>
-      ) : prompt ? (
-        <Button variant="gold" onClick={() => void prompt.prompt()}>
+      ) : canPrompt ? (
+        <Button variant="gold" onClick={() => void promptInstall()}>
           <Download className="size-4" /> Install King Codes
         </Button>
       ) : (
@@ -318,6 +311,9 @@ function InstallCard() {
           {ios ? "In Safari, tap Share, then Add to Home Screen." : "Open your browser menu and choose Install app or Add to Home screen."}
         </p>
       )}
+      <div className="mt-4">
+        <ShareAppButton />
+      </div>
     </Panel>
   );
 }
