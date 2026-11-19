@@ -134,7 +134,9 @@ function AdvertisePage() {
                 </dl>
               </div>
             ) : (
-              <Notice tone="info">Payments are being set up. Send the form and we'll contact you with payment details.</Notice>
+              <div className="mt-6">
+                <Notice tone="info">Payments are being set up. Send the form and we'll contact you with payment details.</Notice>
+              </div>
             )}
           </Panel>
 
