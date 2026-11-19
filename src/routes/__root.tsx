@@ -1,4 +1,5 @@
-import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Outlet, Scripts, useRouterState } from "@tanstack/react-router";
+import { PV_SPLASH_SCRIPT, PvSplash } from "@/components/pv-brand";
 import { Toaster } from "sonner";
 import { AppStateProvider } from "@/lib/app-state";
 import appCss from "../styles.css?url";
@@ -17,6 +18,9 @@ export const Route = createRootRoute({
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: TITLE },
       { name: "description", content: DESCRIPTION },
+      { name: "author", content: "PROMISEVISUALS" },
+      { name: "creator", content: "PROMISEVISUALS" },
+      { name: "publisher", content: "PROMISEVISUALS" },
       { name: "theme-color", content: "#17131F" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-title", content: "King Codes" },
@@ -45,13 +49,17 @@ export const Route = createRootRoute({
 });
 
 function RootDocument() {
+  // The opening splash belongs to the app itself, not to pages people reach by scanning someone else's code.
+  const path = useRouterState({ select: (st) => st.location.pathname });
+  const showSplash = path === "/" || path.startsWith("/app") || path === "/advertise";
   return (
     <html lang="en-NG" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT + PV_SPLASH_SCRIPT }} />
         <HeadContent />
       </head>
       <body>
+        {showSplash ? <PvSplash /> : null}
         <AppStateProvider>
           <Outlet />
         </AppStateProvider>

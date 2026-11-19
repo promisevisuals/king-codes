@@ -15,10 +15,23 @@ import {
   type Plan,
 } from "@/lib/api/account";
 import { naira, useApp } from "@/lib/app-state";
+import {
+  adminCreateSponsor,
+  adminDeleteSponsor,
+  adminListSponsorRequests,
+  adminListSponsors,
+  adminSetSponsorRequest,
+  adminUpdateAdSettings,
+  adminUpdateSponsor,
+  getAdSettings,
+  type AdSettings,
+  type Sponsor,
+  type SponsorRequest,
+} from "@/lib/api/sponsors";
 
 export const Route = createFileRoute("/app/admin")({ component: AdminPage });
 
-type Section = "overview" | "users" | "payments" | "support" | "billing";
+type Section = "overview" | "users" | "payments" | "support" | "sponsors" | "billing";
 
 function AdminPage() {
   const { isAdmin, ready } = useApp();
@@ -73,6 +86,7 @@ function AdminPage() {
               ["users", "Users"],
               ["payments", `Payments${pending ? ` (${pending})` : ""}`],
               ["support", `Support${openTickets ? ` (${openTickets})` : ""}`],
+              ["sponsors", "Sponsors"],
               ["billing", "Prices & bank"],
             ] as [Section, string][]
           ).map(([value, label]) => (
@@ -99,6 +113,8 @@ function AdminPage() {
         <Payments data={data} reload={load} />
       ) : section === "support" ? (
         <Support data={data} reload={load} />
+      ) : section === "sponsors" ? (
+        <Sponsors />
       ) : (
         <Billing />
       )}
@@ -346,5 +362,162 @@ function Billing() {
         Save
       </Button>
     </Panel>
+  );
+}
+
+function Sponsors() {
+  const [list, setList] = useState<Sponsor[]>([]);
+  const [requests, setRequests] = useState<SponsorRequest[]>([]);
+  const [settings, setSettings] = useState<AdSettings | null>(null);
+  const empty = { title: "", body: "", cta: "Learn more", image_url: "", link_url: "https://", weeks: 1 };
+  const [form, setForm] = useState(empty);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [s, r, a] = await Promise.all([adminListSponsors(), adminListSponsorRequests(), getAdSettings()]);
+      setList(s ?? []);
+      setRequests(r ?? []);
+      setSettings(a);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't load sponsors.");
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const live = (s: Sponsor) => s.active && new Date(s.starts_at) <= new Date() && new Date(s.ends_at) > new Date();
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    if (!/^https?:\/\/.+/.test(form.link_url)) return toast.error("Enter a full link starting with https://");
+    if (form.image_url && !/^https:\/\//.test(form.image_url)) return toast.error("Image link must start with https://");
+    setBusy(true);
+    try {
+      await adminCreateSponsor({
+        title: form.title.trim(),
+        body: form.body.trim() || null,
+        cta: form.cta.trim() || "Learn more",
+        image_url: form.image_url.trim() || null,
+        link_url: form.link_url.trim(),
+        ends_at: new Date(Date.now() + form.weeks * 7 * 86400000).toISOString(),
+      });
+      setForm(empty);
+      toast.success("Sponsor is live.");
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't publish.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function act(fn: () => Promise<unknown>, done: string) {
+    try {
+      await fn();
+      toast.success(done);
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Something went wrong.");
+    }
+  }
+
+  const pending = requests.filter((r) => r.status === "pending");
+
+  return (
+    <div className="space-y-5">
+      <Panel title={`Placement requests${pending.length ? ` (${pending.length})` : ""}`} description="Businesses that paid for a sponsored card on the Advertise page. Check the transfer in your bank app, then create their card below.">
+        {requests.length === 0 ? (
+          <p className="text-sm text-mute">No requests yet. Share {typeof window !== "undefined" ? window.location.origin : ""}/advertise with businesses.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {requests.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="font-semibold">{r.business_name} · {naira(r.amount)} for {r.weeks} {r.weeks === 1 ? "week" : "weeks"}</p>
+                  <p className="text-sm text-mute">{r.contact} · <a className="underline" href={r.link_url.startsWith("http") ? r.link_url : `https://${r.link_url}`} target="_blank" rel="noreferrer">{r.link_url}</a></p>
+                  <p className="text-sm text-mute">Ref: <span className="font-mono">{r.payment_reference}</span> · {new Date(r.created_at).toLocaleString("en-NG")}</p>
+                  {r.message ? <p className="mt-1 text-sm">{r.message}</p> : null}
+                </div>
+                {r.status === "pending" ? (
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="gold"
+                      onClick={() => {
+                        setForm({ ...empty, title: r.business_name, link_url: r.link_url.startsWith("http") ? r.link_url : `https://${r.link_url}`, body: r.message?.slice(0, 200) ?? "", weeks: r.weeks });
+                        void act(() => adminSetSponsorRequest(r.id, "approved"), "Approved. Check the card details below and publish.");
+                      }}
+                    >
+                      Approve
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => void act(() => adminSetSponsorRequest(r.id, "rejected"), "Rejected.")}>Reject</Button>
+                  </div>
+                ) : (
+                  <span className={clsx("rounded-full px-2.5 py-1 text-xs font-bold", r.status === "approved" ? "bg-ok-soft text-ok" : "bg-danger-soft text-danger")}>{r.status}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <Panel title="New sponsored card" description="Shows on the home page and at the bottom of app screens for free-plan users.">
+        <form onSubmit={create} className="grid gap-4 sm:grid-cols-2">
+          <Field label="Headline"><Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} maxLength={80} required /></Field>
+          <Field label="Button text"><Input value={form.cta} onChange={(e) => setForm({ ...form, cta: e.target.value })} maxLength={30} /></Field>
+          <Field label="Message" className="sm:col-span-2" optional><Input value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} maxLength={200} /></Field>
+          <Field label="Link (website or https://wa.me/…)"><Input value={form.link_url} onChange={(e) => setForm({ ...form, link_url: e.target.value })} required /></Field>
+          <Field label="Logo or image link" optional><Input value={form.image_url} onChange={(e) => setForm({ ...form, image_url: e.target.value })} placeholder="https://…" /></Field>
+          <Field label="Run for (weeks)"><Input inputMode="numeric" value={String(form.weeks)} onChange={(e) => setForm({ ...form, weeks: Math.min(52, Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1)) })} /></Field>
+          <div className="flex items-end"><Button type="submit" variant="primary" busy={busy}>Publish sponsor</Button></div>
+        </form>
+      </Panel>
+
+      <Panel title="Sponsors">
+        {list.length === 0 ? (
+          <p className="text-sm text-mute">No sponsors yet. Until there is one, the slot shows an "Advertise your business here" card.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {list.map((s) => (
+              <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="font-semibold">{s.title}</p>
+                  <p className="truncate text-sm text-mute">{s.link_url}</p>
+                  <p className="text-sm text-mute">Ends {new Date(s.ends_at).toLocaleDateString("en-NG")} · {s.impressions} views · {s.clicks} clicks</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={clsx("rounded-full px-2.5 py-1 text-xs font-bold", live(s) ? "bg-ok-soft text-ok" : "bg-sunk text-mute")}>{live(s) ? "Live" : s.active ? "Ended" : "Paused"}</span>
+                  <Button size="sm" variant="secondary" onClick={() => void act(() => adminUpdateSponsor(s.id, { active: !s.active }), s.active ? "Paused." : "Resumed.")}>{s.active ? "Pause" : "Resume"}</Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void act(() => adminUpdateSponsor(s.id, { ends_at: new Date(Math.max(Date.now(), new Date(s.ends_at).getTime()) + 7 * 86400000).toISOString(), active: true }), "Extended by a week.")}
+                  >
+                    +1 week
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => { if (confirm(`Delete "${s.title}"?`)) void act(() => adminDeleteSponsor(s.id), "Deleted."); }}>Delete</Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      {settings ? (
+        <Panel title="Ad settings">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Price per week (₦)" hint="Shown on the Advertise page.">
+              <Input inputMode="numeric" value={String(settings.sponsor_weekly_ngn)} onChange={(e) => setSettings({ ...settings, sponsor_weekly_ngn: Number(e.target.value.replace(/\D/g, "")) || 0 })} />
+            </Field>
+          </div>
+          <div className="mt-5">
+            <Toggle checked={settings.ads_enabled} onChange={(v) => setSettings({ ...settings, ads_enabled: v })} label="Show sponsored cards" description="Turn off to hide every sponsored card across King Codes." />
+          </div>
+          <Button className="mt-5" variant="primary" onClick={() => void act(() => adminUpdateAdSettings(settings), "Ad settings saved.")}>Save</Button>
+        </Panel>
+      ) : null}
+    </div>
   );
 }

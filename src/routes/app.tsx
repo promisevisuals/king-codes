@@ -6,6 +6,8 @@ import { AppIcon, Wordmark } from "@/components/brand";
 import { UpgradeDialog } from "@/components/upgrade-dialog";
 import { InstallPrompt, ShareAppButton } from "@/components/install-prompt";
 import { useApp } from "@/lib/app-state";
+import { SponsorSlot } from "@/components/sponsor-slot";
+import { PvSignature } from "@/components/pv-brand";
 
 export const Route = createFileRoute("/app")({ component: AppLayout });
 
@@ -27,6 +29,7 @@ function useActive() {
 function AppLayout() {
   const { session, plan, isAdmin, upgrade } = useApp();
   const isActive = useActive();
+  const path = useRouterState({ select: (s) => s.location.pathname });
 
   useEffect(() => {
     if (!("serviceWorker" in navigator) || window.location.protocol !== "https:") return;
@@ -89,7 +92,8 @@ function AppLayout() {
         <div className="mt-6 px-1">
           <ShareAppButton tone="dark" />
         </div>
-        <div className="mt-auto rounded-2xl bg-onyx-2 p-4">
+        <PvSignature tone="ivory" className="mt-auto mb-4 !justify-start px-2 text-left" />
+        <div className="rounded-2xl bg-onyx-2 p-4">
           <p className="text-sm font-semibold text-[#FAF8F3]">{session ? planLabel : "Not signed in"}</p>
           <p className="mt-0.5 truncate text-xs text-[#A69FB2]">{session?.user.email || "Codes are free to make and download."}</p>
           {plan === "free" && !isAdmin ? (
@@ -129,6 +133,8 @@ function AppLayout() {
       <main className="pb-tabbar min-w-0 px-4 pt-5 sm:px-6 lg:px-10 lg:pb-12 lg:pt-10">
         <div className="mx-auto max-w-6xl">
           <Outlet />
+          {!path.startsWith("/app/admin") ? <SponsorSlot className="mx-auto mt-10 max-w-2xl" /> : null}
+          <PvSignature className="mt-10 lg:hidden" />
         </div>
       </main>
 

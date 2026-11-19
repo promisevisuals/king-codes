@@ -171,3 +171,38 @@
 .kc-assemble svg > path:nth-of-type(3) {
   animation-delay: 0.3s;
 }
+
+/* ───────── PROMISEVISUALS brand ───────── */
+.pv-splash {
+  position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  background: radial-gradient(120% 90% at 50% 35%, #221c2d 0%, #0f0c14 65%); color: #faf8f3; text-align: center; cursor: pointer;
+  animation: pv-out 0.55s ease 2.3s forwards;
+}
+:root[data-pv-seen] .pv-splash { display: none; }
+.pv-splash-glow { position: absolute; width: 340px; height: 340px; border-radius: 50%; background: radial-gradient(circle, rgba(226, 185, 85, 0.28), transparent 70%); filter: blur(10px); animation: pv-pulse 2.4s ease-in-out infinite; }
+.pv-splash-crown { position: relative; width: 92px; height: 92px; animation: pv-rise 0.7s cubic-bezier(.2, .8, .2, 1) both; }
+.pv-splash-word { position: relative; font-family: var(--font-display); font-size: 2.1rem; letter-spacing: -0.01em; animation: pv-rise 0.7s 0.12s cubic-bezier(.2, .8, .2, 1) both; }
+.pv-splash-rule { position: relative; width: 56px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, #e2b955, transparent); animation: pv-grow 0.8s 0.35s ease both; }
+.pv-splash-by { position: relative; display: flex; flex-direction: column; gap: 4px; animation: pv-rise 0.7s 0.5s cubic-bezier(.2, .8, .2, 1) both; }
+.pv-splash-by small { font-size: 0.72rem; letter-spacing: 0.32em; text-transform: uppercase; color: #a69fb2; }
+.pv-splash-by strong {
+  font-size: 1.35rem; font-weight: 700; letter-spacing: 0.34em; padding-left: 0.34em;
+  background: linear-gradient(110deg, #b8862a 0%, #f1cf72 35%, #fff3cf 50%, #f1cf72 65%, #b8862a 100%); background-size: 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: pv-shine 2.2s 0.6s ease-in-out both;
+}
+.pv-splash-flag { position: absolute; bottom: max(28px, env(safe-area-inset-bottom)); display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #cfc8b8; animation: pv-rise 0.7s 0.8s ease both; }
+@keyframes pv-out { to { opacity: 0; visibility: hidden; pointer-events: none; } }
+@keyframes pv-rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes pv-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes pv-pulse { 50% { transform: scale(1.12); opacity: 0.7; } }
+@keyframes pv-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+.pv-signature { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; font-size: 0.8rem; color: var(--color-mute); }
+.pv-signature strong {
+  font-weight: 700; letter-spacing: 0.22em; font-size: 0.82rem;
+  background: linear-gradient(110deg, #9a7417, #d4a63a 45%, #9a7417); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.pv-signature-ivory { color: #a69fb2; }
+.pv-signature-ivory strong { background-image: linear-gradient(110deg, #d4a63a, #f1cf72 45%, #d4a63a); }
+.pv-sig-by { text-transform: uppercase; letter-spacing: 0.18em; font-size: 0.68rem; }
+.pv-sig-made { display: inline-flex; align-items: center; gap: 6px; }

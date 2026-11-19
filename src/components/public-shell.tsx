@@ -11,6 +11,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
         <Link to="/" className="inline-flex items-center gap-2 text-sm text-mute hover:text-ink">
           <AppIcon className="size-6" /> Made with King Codes
         </Link>
+        <p className="mt-2 text-xs text-mute">A product of PROMISEVISUALS · Made in Nigeria</p>
       </footer>
     </main>
   );

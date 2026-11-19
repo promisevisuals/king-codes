@@ -3,6 +3,8 @@ import clsx from "clsx";
 import { Check, Minus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { CrownMark, Wordmark } from "@/components/brand";
+import { PvSignature } from "@/components/pv-brand";
+import { SponsorSlot } from "@/components/sponsor-slot";
 import { Button } from "@/components/ui";
 import { InstallPrompt, isStandalone, ShareAppButton } from "@/components/install-prompt";
 import { BUSINESS_FEATURES, PRO_FEATURES } from "@/components/upgrade-dialog";
@@ -68,6 +70,10 @@ function Landing() {
       {/* Hero: the product is the headline. */}
       <section className="mx-auto grid max-w-6xl gap-10 px-5 pb-20 pt-10 sm:px-8 lg:grid-cols-[1.05fr_1fr] lg:items-center lg:pt-16">
         <div>
+          <p className="mb-5 inline-flex items-center gap-2 rounded-full border border-line bg-card px-3 py-1 text-xs text-mute shadow-card">
+            <span className="uppercase tracking-[0.18em]">A product of</span>
+            <strong className="bg-gradient-to-r from-[#9A7417] via-[#D4A63A] to-[#9A7417] bg-clip-text font-bold tracking-[0.2em] text-transparent">PROMISEVISUALS</strong>
+          </p>
           <h1 className="font-display text-[2.75rem] leading-[1.02] tracking-tight sm:text-6xl lg:text-[4.5rem]">
             QR codes that look like your brand, and prove they work.
           </h1>
@@ -182,6 +188,10 @@ function Landing() {
         </div>
       </section>
 
+      <div className="mx-auto max-w-3xl px-5 pb-16 sm:px-8">
+        <SponsorSlot showToPaid />
+      </div>
+
       {/* Pricing */}
       <section id="pricing" className="bg-onyx text-[#FAF8F3]">
         <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8">
@@ -232,7 +242,14 @@ function Landing() {
       <footer className="border-t border-line">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-8 text-sm text-mute sm:px-8">
           <Wordmark />
-          <p>© {new Date().getFullYear()} King Codes. Made in Nigeria.</p>
+          <nav className="flex flex-wrap gap-x-5 gap-y-1">
+            <Link to="/app" className="hover:text-ink">Open the app</Link>
+            <Link to="/advertise" className="hover:text-ink">Advertise with us</Link>
+          </nav>
+          <p>© {new Date().getFullYear()} King Codes</p>
+        </div>
+        <div className="border-t border-line py-5">
+          <PvSignature />
         </div>
       </footer>
       <InstallPrompt />
