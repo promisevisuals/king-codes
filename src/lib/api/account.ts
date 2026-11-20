@@ -20,8 +20,8 @@ export async function getSubscription(): Promise<Subscription> {
 
 export function effectivePlan(sub: Subscription | null): Plan {
   if (!sub) return "free";
-  const end = sub.grace_until || sub.expires_at;
-  const valid = sub.status === "active" && !!end && new Date(end).getTime() > Date.now();
+  const ends = [sub.expires_at, sub.grace_until].filter(Boolean).map((d) => new Date(d as string).getTime());
+  const valid = sub.status === "active" && ends.length > 0 && Math.max(...ends) > Date.now();
   return valid && (sub.plan === "pro" || sub.plan === "business") ? sub.plan : "free";
 }
 

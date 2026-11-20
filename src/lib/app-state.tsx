@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { getSession, getValidSession, onSessionChange, type KCSession } from "@/lib/api/core";
+import { claimDevice, endThisSession, rememberLocked } from "@/lib/api/device";
 import {
   DEFAULT_PRICES,
   effectivePlan,
@@ -67,6 +68,33 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refreshPlan();
   }, [session?.user.id, refreshPlan]);
+
+  // One device per paid plan: keep this device's claim fresh, and step aside if another device holds it.
+  useEffect(() => {
+    if (!session?.user.id) return;
+    let stopped = false;
+    const check = async () => {
+      const current = await getValidSession();
+      if (stopped || !current || (typeof navigator !== "undefined" && !navigator.onLine)) return;
+      const result = await claimDevice(current.access_token);
+      if (!result.ok) {
+        rememberLocked(result);
+        await endThisSession(current.access_token);
+        if (typeof window !== "undefined") window.location.href = "/app/account";
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 4 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [session?.user.id]);
 
   const value = useMemo<AppState>(() => {
     const isAdmin = session?.user.app_metadata?.role === "admin";

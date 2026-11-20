@@ -8,6 +8,7 @@ import { BUSINESS_FEATURES, PRO_FEATURES } from "@/components/upgrade-dialog";
 import { isStandalone, promptInstall, ShareAppButton, useInstallAvailable } from "@/components/install-prompt";
 import { createSupportTicket, submitPayment } from "@/lib/api/account";
 import { requestPasswordReset, signIn, signOut, signUp, updatePassword, verifySignupOtp } from "@/lib/api/auth";
+import { DeviceLockedError, takeLockedMessage } from "@/lib/api/device";
 import { isConfigured } from "@/lib/api/core";
 import { naira, useApp } from "@/lib/app-state";
 
@@ -72,10 +73,17 @@ function AuthScreen() {
   const [otpPending, setOtpPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [lockNotice, setLockNotice] = useState("");
+
+  useEffect(() => {
+    const m = takeLockedMessage();
+    if (m) setLockNotice(m);
+  }, []);
 
   async function submit() {
     setBusy(true);
     setError("");
+    setLockNotice("");
     try {
       if (mode === "forgot") {
         if (!email.trim()) throw new Error("Enter your email address.");
@@ -99,6 +107,10 @@ function AuthScreen() {
         toast.success("Signed in.");
       }
     } catch (e) {
+      if (e instanceof DeviceLockedError) {
+        setLockNotice(e.message);
+        return;
+      }
       const message = e instanceof Error ? e.message : "Something went wrong.";
       setError(/invalid login/i.test(message) ? "Email or password is wrong." : message);
     } finally {
@@ -129,6 +141,13 @@ function AuthScreen() {
         <p className="mt-1 text-sm text-mute">
           {otpPending ? `Enter the code we sent to ${email}.` : mode === "forgot" ? "We'll email you a link to set a new password." : "Sign in to save codes and track scans."}
         </p>
+        {lockNotice ? (
+          <div className="mt-4 rounded-2xl border border-gold/40 bg-gold/10 p-4 text-sm leading-relaxed text-ink" role="status">
+            <p className="font-semibold">You’re already signed in on another device</p>
+            <p className="mt-1">{lockNotice}</p>
+            <p className="mt-2 text-xs text-mute">Lost that device? It frees itself after 7 days without use, or contact support and we’ll help.</p>
+          </div>
+        ) : null}
         <form
           className="mt-5 space-y-4"
           onSubmit={(e) => {
@@ -280,8 +299,7 @@ function Profile() {
           className="mt-6"
           variant="ghost"
           onClick={() => {
-            signOut();
-            toast.success("Signed out.");
+            void signOut().then(() => toast.success("Signed out."));
           }}
         >
           <LogOut className="size-4" /> Sign out

@@ -1,4 +1,5 @@
-import { authRequest, config, gateway, saveSession, siteOrigin, type KCSession } from "./core";
+import { authRequest, config, gateway, getSession, saveSession, siteOrigin, type KCSession } from "./core";
+import { claimDevice, DeviceLockedError, endThisSession, lockedMessage, releaseDevice } from "./device";
 
 export async function signUp(email: string, password: string, fullName: string) {
   return gateway<{ pending: true }>("signup-email-otp", {
@@ -19,6 +20,11 @@ export async function signIn(email: string, password: string) {
     email: email.trim(),
     password,
   })) as unknown as KCSession;
+  const claim = await claimDevice(data.access_token);
+  if (!claim.ok) {
+    await endThisSession(data.access_token);
+    throw new DeviceLockedError(lockedMessage(claim));
+  }
   saveSession(data);
   return data;
 }
@@ -32,6 +38,10 @@ export async function updatePassword(accessToken: string, password: string) {
   await authRequest("user", { password }, accessToken, "PUT");
 }
 
-export function signOut() {
-  saveSession(null);
+/** Frees the paid plan for another device, ends this session on the server, then clears it here. */
+export async function signOut() {
+  const session = getSession();
+  await releaseDevice();
+  if (session) await endThisSession(session.access_token);
+  else saveSession(null);
 }
