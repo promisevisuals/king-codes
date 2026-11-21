@@ -1,4 +1,4 @@
-import { authRequest, config, getSession, saveSession } from "./core";
+import { authRequest, config, getSession, isOldHome, saveSession } from "./core";
 
 /** Friendly name for this device, shown to the owner if they try to sign in elsewhere. */
 export function deviceLabel(): string {
@@ -35,6 +35,7 @@ async function callRpc(fn: string, token: string, body: Record<string, unknown> 
 
 /** Claim (or refresh) this device's hold on a paid plan. Never locks anyone out because of a network blip. */
 export async function claimDevice(token: string): Promise<ClaimResult> {
+  if (isOldHome()) return { ok: true }; // the old address only forwards to the new one
   try {
     const data = (await callRpc("king_codes_device_claim", token, { p_label: deviceLabel() })) as ClaimResult | null;
     return data ?? { ok: true };

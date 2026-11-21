@@ -6,6 +6,51 @@ const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 const GATEWAY = import.meta.env.VITE_KING_CODES_GATEWAY as string | undefined;
 const SESSION_KEY = "king-codes-session-v1";
+/**
+ * King Codes moved from king-codes.vercel.app to kingcodes.promisevisuals.com.
+ * Visitors to the old address are forwarded to the same page, still signed in:
+ * the saved sign-in (and the staff check-in device id) travel in the address hash,
+ * which never reaches any server, and are picked up below on the new address.
+ * Runs as soon as this module loads, before anything else reads the session.
+ */
+export const NEW_HOME = "https://kingcodes.promisevisuals.com";
+const OLD_HOSTS = ["king-codes.vercel.app", "king-codes-beacon-hill-academy.vercel.app"];
+const MOVE_KEY = "kc_move";
+const DEVICE_ID_KEY = "kc-device-id";
+
+export function isOldHome() {
+  return typeof window !== "undefined" && OLD_HOSTS.includes(window.location.hostname);
+}
+
+if (typeof window !== "undefined") {
+  try {
+    const { pathname, search, hash } = window.location;
+    if (isOldHome()) {
+      let next = hash;
+      // Sign-in and password-reset links already carry their own sign-in.
+      if (!hash.includes("access_token") && !hash.includes("error_description")) {
+        const session = localStorage.getItem(SESSION_KEY);
+        const device = localStorage.getItem(DEVICE_ID_KEY);
+        const p = new URLSearchParams();
+        if (session) p.set(MOVE_KEY, session);
+        if (device) p.set("kc_dev", device);
+        if (session || device) next = "#" + p.toString();
+        localStorage.removeItem(SESSION_KEY);
+      }
+      window.location.replace(NEW_HOME + pathname + search + next);
+    } else if (hash.includes(MOVE_KEY + "=") || hash.includes("kc_dev=")) {
+      const p = new URLSearchParams(hash.slice(1));
+      const session = p.get(MOVE_KEY);
+      const device = p.get("kc_dev");
+      if (session && JSON.parse(session)?.refresh_token) localStorage.setItem(SESSION_KEY, session);
+      if (device && !localStorage.getItem(DEVICE_ID_KEY)) localStorage.setItem(DEVICE_ID_KEY, device);
+      window.history.replaceState(null, "", pathname + search);
+    }
+  } catch {
+    /* private mode or bad hash: carry on normally */
+  }
+}
+
 /** Refresh this many seconds before the access token expires. */
 const REFRESH_MARGIN_S = 90;
 
@@ -212,5 +257,5 @@ export async function gateway<T = Record<string, unknown>>(
 }
 
 export function siteOrigin() {
-  return typeof window !== "undefined" ? window.location.origin : "https://king-codes.vercel.app";
+  return typeof window !== "undefined" ? window.location.origin : NEW_HOME;
 }

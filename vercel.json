@@ -1,3 +1,11 @@
 {
-  "installCommand": "npm install --omit=dev --no-audit --no-fund"
+  "installCommand": "npm install --omit=dev --no-audit --no-fund",
+  "redirects": [
+    {
+      "source": "/:kind(r|q|b|p|s)/:id",
+      "has": [{ "type": "host", "value": "king-codes.vercel.app" }],
+      "destination": "https://kingcodes.promisevisuals.com/:kind/:id",
+      "permanent": false
+    }
+  ]
 }

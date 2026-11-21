@@ -2,7 +2,7 @@
 
 QR codes, barcodes and QR staff check-in for Nigerian businesses. Priced in naira.
 
-Live: https://king-codes.vercel.app
+Live: https://kingcodes.promisevisuals.com
 
 ## What's inside
 
@@ -32,7 +32,7 @@ VITE_KING_CODES_GATEWAY=https://dbbwrdtzyzgdpwwzltqz.supabase.co/functions/v1/ki
 Optional Edge Function secrets (defaults shown):
 
 ```
-KING_CODES_SITE_URL=https://king-codes.vercel.app
+KING_CODES_SITE_URL=https://kingcodes.promisevisuals.com
 KING_CODES_EMAIL_FROM=King Codes <no-reply@beaconhillacademy.com.ng>   # change to your own verified Resend domain
 KING_CODES_ADMIN_EMAIL=uchepromiseok@gmail.com
 RESEND_API_KEY=<required for signup codes and payment notifications>

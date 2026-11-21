@@ -34,7 +34,7 @@ function Landing() {
     const preset = PRESETS.find((p) => p.id === style)!;
     const design = withPreset(DEFAULT_DESIGN, preset);
     try {
-      return renderQrSvg(normaliseUrl(text) || "https://king-codes.vercel.app", { ...design, frameText: preset.design.frameText ?? "Scan for menu" }).svg;
+      return renderQrSvg(normaliseUrl(text) || "https://kingcodes.promisevisuals.com", { ...design, frameText: preset.design.frameText ?? "Scan for menu" }).svg;
     } catch {
       return "";
     }

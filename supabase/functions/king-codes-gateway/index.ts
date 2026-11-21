@@ -4,7 +4,7 @@ const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status
 const url=Deno.env.get("SUPABASE_URL")!,anon=Deno.env.get("SUPABASE_ANON_KEY")!,service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const admin=createClient(url,service,{auth:{persistSession:false}});
 // Deployment settings (set as Edge Function secrets). Defaults keep the current production behaviour.
-const SITE_URL=(Deno.env.get("KING_CODES_SITE_URL")||"https://king-codes.vercel.app").replace(/\/$/,"");
+const SITE_URL=(Deno.env.get("KING_CODES_SITE_URL")||"https://kingcodes.promisevisuals.com").replace(/\/$/,"");
 const EMAIL_FROM=Deno.env.get("KING_CODES_EMAIL_FROM")||"King Codes <no-reply@beaconhillacademy.com.ng>";
 const ADMIN_EMAIL=Deno.env.get("KING_CODES_ADMIN_EMAIL")||"uchepromiseok@gmail.com";
 const deviceOf=(ua:string)=>/iPad/i.test(ua)?"iPad":/iPhone|iPod/i.test(ua)?"iPhone":/Android/i.test(ua)?(/Mobile/i.test(ua)?"Android phone":"Android tablet"):/Windows/i.test(ua)?"Windows computer":/Macintosh|Mac OS X/i.test(ua)?"Mac":/Linux|CrOS/i.test(ua)?"Linux / Chromebook":"Other";
