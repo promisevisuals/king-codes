@@ -2,6 +2,8 @@ import { createRootRoute, HeadContent, Outlet, Scripts, useRouterState } from "@
 import { PV_SPLASH_SCRIPT, PvSplash } from "@/components/pv-brand";
 import { Toaster } from "sonner";
 import { AppStateProvider } from "@/lib/app-state";
+import { trackVisit } from "@/lib/api/traffic";
+import { useEffect } from "react";
 import appCss from "../styles.css?url";
 
 const TITLE = "King Codes · QR codes, barcodes and staff check-in";
@@ -52,6 +54,12 @@ function RootDocument() {
   // The opening splash belongs to the app itself, not to pages people reach by scanning someone else's code.
   const path = useRouterState({ select: (st) => st.location.pathname });
   const showSplash = path === "/" || path.startsWith("/app") || path === "/advertise";
+  // Visitor counts cover the King Codes site itself, not people scanning a customer's code.
+  useEffect(() => {
+    if (!showSplash) return;
+    const t = window.setTimeout(trackVisit, 800);
+    return () => window.clearTimeout(t);
+  }, [path, showSplash]);
   return (
     <html lang="en-NG" suppressHydrationWarning>
       <head>

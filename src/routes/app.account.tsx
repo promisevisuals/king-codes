@@ -348,7 +348,7 @@ function PlanTab() {
   const price = (p: "pro" | "business") => (p === "pro" ? (period === "monthly" ? prices.pro_monthly_ngn : prices.pro_yearly_ngn) : period === "monthly" ? prices.business_monthly_ngn : prices.business_yearly_ngn);
 
   const plans: { id: "free" | "pro" | "business"; name: string; price: string; features: string[] }[] = [
-    { id: "free", name: "Free", price: naira(0), features: ["Unlimited QR codes and barcodes", "Full designer: colours, shapes, frames", "SVG, PNG and PDF downloads", "Bulk: 10 codes at a time", "Scanner with smart actions"] },
+    { id: "free", name: "Free", price: naira(0), features: ["Unlimited QR codes and barcodes", "Full designer: colours, shapes, frames", "SVG, PNG and PDF downloads", "Bulk: 10 codes at a time", "Scanner with smart actions", "A small \u201cMade with King Codes\u201d line under each code"] },
     { id: "pro", name: "Pro", price: naira(price("pro")), features: PRO_FEATURES },
     { id: "business", name: "Business", price: naira(price("business")), features: BUSINESS_FEATURES },
   ];

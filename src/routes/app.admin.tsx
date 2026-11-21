@@ -15,6 +15,7 @@ import {
   type Plan,
 } from "@/lib/api/account";
 import { naira, useApp } from "@/lib/app-state";
+import { adminTraffic, type Traffic } from "@/lib/api/traffic";
 import {
   adminCreateSponsor,
   adminDeleteSponsor,
@@ -126,12 +127,56 @@ function Overview({ data }: { data: KCAdminOverview }) {
   const count = (plan: string) => data.users.filter((u) => u.subscription.plan === plan && u.subscription.status === "active").length;
   const week = data.users.filter((u) => Date.now() - new Date(u.created_at).getTime() < 7 * 86400000).length;
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <Stat label="Accounts" value={data.total_users} sub={`${week} joined this week`} />
-      <Stat label="Active Pro" value={count("pro")} />
-      <Stat label="Active Business" value={count("business")} />
-      <Stat label="Pending payments" value={data.payments.filter((p) => p.status === "pending").length} />
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Accounts" value={data.total_users} sub={`${week} joined this week`} />
+        <Stat label="Active Pro" value={count("pro")} />
+        <Stat label="Active Business" value={count("business")} />
+        <Stat label="Pending payments" value={data.payments.filter((p) => p.status === "pending").length} />
+      </div>
+      <TrafficPanel />
     </div>
+  );
+}
+
+function TrafficPanel() {
+  const [t, setT] = useState<Traffic | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    adminTraffic()
+      .then(setT)
+      .catch((e) => setError(e instanceof Error && /king_codes_admin_traffic|schema cache/i.test(e.message) ? "Visitor counts start once the latest database update is applied." : e instanceof Error ? e.message : "Couldn't load visitor counts."));
+  }, []);
+  const series = t?.series ?? [];
+  const max = Math.max(1, ...series.map((d) => d.visitors));
+  return (
+    <Panel title="Visitors and sign-ups">
+      {error ? (
+        <p className="text-sm text-mute">{error}</p>
+      ) : !t ? (
+        <Spinner />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat label="Visitors today" value={t.visitors_today} sub={`${t.views_today} page views`} />
+            <Stat label="Visitors, 7 days" value={t.visitors_7d} sub={`${t.views_7d} page views`} />
+            <Stat label="Visitors, 30 days" value={t.visitors_30d} sub={`${t.views_30d} page views`} />
+            <Stat label="Sign-ups" value={t.signups_today} sub={`today · ${t.signups_7d} in 7 days · ${t.signups_30d} in 30`} />
+          </div>
+          <div className="mt-5 flex h-36 items-end gap-1" role="img" aria-label="Visitors per day for the last 14 days">
+            {series.map((d) => (
+              <div key={d.day} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${d.day}: ${d.visitors} visitors, ${d.views} views, ${d.signups} sign-ups`}>
+                <span className="text-[10px] font-semibold text-mute">{d.visitors || ""}</span>
+                <span className="w-full max-w-7 rounded-t-md bg-ink" style={{ height: `${Math.max(3, (d.visitors / max) * 100)}%` }} />
+                <span className="hidden text-[10px] text-mute sm:block">{new Date(`${d.day}T12:00:00`).toLocaleDateString("en-NG", { day: "numeric", month: "short" })}</span>
+                {d.signups ? <span className="text-[10px] font-bold text-ok">+{d.signups}</span> : <span className="text-[10px]">&nbsp;</span>}
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-mute">Visitors are counted once per browser per day (Lagos time) on the King Codes site, not on customers' scan pages. “+N” is new accounts that day.</p>
+        </>
+      )}
+    </Panel>
   );
 }
 

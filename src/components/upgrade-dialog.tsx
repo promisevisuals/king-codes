@@ -12,6 +12,7 @@ export const PRO_FEATURES = [
   "Link pages with menu and WhatsApp button",
   "Bulk: 200 designed codes at once, ZIP download",
   "Inventory barcodes with stock tracking",
+  "No \u201cMade with King Codes\u201d line under your codes",
 ];
 export const BUSINESS_FEATURES = [
   "Everything in Pro",

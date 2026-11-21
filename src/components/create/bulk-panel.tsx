@@ -9,6 +9,7 @@ import { useApp } from "@/lib/app-state";
 import type { QrDesign } from "@/lib/qr/design";
 import { downloadDataUrl, printImage, safeFileName, svgToPng } from "@/lib/qr/export";
 import { renderQrSvg } from "@/lib/qr/render";
+import { withAttribution } from "@/lib/qr/attribution";
 import { dataUrlBytes, makeZip, parseBulkRows } from "@/lib/zip";
 
 const SAMPLE = "Label,Payload\nTable 1,https://example.com/menu?table=1\nTable 2,https://example.com/menu?table=2\nFront desk,+2348000000000";
@@ -16,7 +17,8 @@ const FREE_LIMIT = 10;
 const PRO_LIMIT = 200;
 
 export function BulkPanel({ design, onDesignChange }: { design: QrDesign; onDesignChange: (d: QrDesign) => void }) {
-  const { isPro, session, upgrade } = useApp();
+  const { isPro, session, upgrade, subscription } = useApp();
+  const attribute = !isPro && (!session || subscription !== null);
   const [csv, setCsv] = useState(SAMPLE);
   const [busy, setBusy] = useState<string | null>(null);
   const limit = isPro ? PRO_LIMIT : FREE_LIMIT;
@@ -29,13 +31,14 @@ export function BulkPanel({ design, onDesignChange }: { design: QrDesign; onDesi
     () =>
       usable.map((row) => {
         try {
-          const r = renderQrSvg(row.payload, design);
+          const base = renderQrSvg(row.payload, design);
+          const r = attribute ? withAttribution(base, { background: design.transparent ? null : "#FFFFFF" }) : base;
           return { ...row, ...r, error: null as string | null };
         } catch (error) {
           return { ...row, svg: "", width: 0, height: 0, modules: 0, error: error instanceof Error ? error.message : "Too long" };
         }
       }),
-    [usable, design],
+    [usable, design, attribute],
   );
   const good = rendered.filter((r) => !r.error);
 
