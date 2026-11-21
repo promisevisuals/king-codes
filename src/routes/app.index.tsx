@@ -27,6 +27,7 @@ import { BARCODE_FORMATS, barcodeBlockReason, makeBarcodeSvg, type BarcodeFormat
 import { defaultValues, isHttpUrl, KIND_MAP, normaliseUrl, type ContentKind } from "@/lib/qr/content";
 import { DEFAULT_DESIGN, designWarnings, type QrDesign } from "@/lib/qr/design";
 import { renderQrSvg } from "@/lib/qr/render";
+import { withAttribution } from "@/lib/qr/attribution";
 
 export const Route = createFileRoute("/app/")({ component: CreatePage });
 
@@ -54,7 +55,9 @@ function readDraft(): Partial<Draft> {
 }
 
 function CreatePage() {
-  const { session, isPro, upgrade } = useApp();
+  const { session, isPro, upgrade, subscription } = useApp();
+  // Free-plan codes carry a small "Made with King Codes" line. Wait for the plan before deciding, so paid users never see it flash.
+  const attribute = !isPro && (!session || subscription !== null);
   const [hydrated, setHydrated] = useState(false);
   const [mode, setMode] = useState<Mode>("qr");
   const [kind, setKind] = useState<ContentKind>("url");
@@ -148,24 +151,26 @@ function CreatePage() {
   const qrResult = useMemo<{ rendered: Rendered | null; error: string | null }>(() => {
     if (mode !== "qr" || !qrText) return { rendered: null, error: null };
     try {
-      const r = renderQrSvg(qrText, design);
+      const base = renderQrSvg(qrText, design);
+      const r = attribute ? withAttribution(base, { background: design.transparent ? null : "#FFFFFF" }) : base;
       return { rendered: { svg: r.svg, width: r.width, height: r.height, text: qrText, isQr: true, transparent: design.transparent }, error: null };
     } catch (error) {
       return { rendered: null, error: error instanceof Error ? error.message : "Could not make this QR code." };
     }
-  }, [mode, qrText, design]);
+  }, [mode, qrText, design, attribute]);
 
   const barcodeResult = useMemo<{ rendered: Rendered | null; error: string | null }>(() => {
     if (mode !== "barcode" || !hydrated) return { rendered: null, error: null };
     const value = issued?.type === "protected" ? issued.payload : barcode.value;
     if (!value.trim()) return { rendered: null, error: null };
     try {
-      const r = makeBarcodeSvg(value, { showText: barcode.showText, format: issued ? "CODE128" : barcode.format, color: barcode.color });
+      const base = makeBarcodeSvg(value, { showText: barcode.showText, format: issued ? "CODE128" : barcode.format, color: barcode.color });
+      const r = attribute ? withAttribution(base, { background: "#FFFFFF" }) : base;
       return { rendered: { svg: r.svg, width: r.width, height: r.height, text: value, isQr: false }, error: null };
     } catch (error) {
       return { rendered: null, error: error instanceof Error ? error.message : "Could not make this barcode." };
     }
-  }, [mode, hydrated, barcode, issued]);
+  }, [mode, hydrated, barcode, issued, attribute]);
 
   const current = mode === "barcode" ? barcodeResult : qrResult;
   const warnings = mode === "qr" ? designWarnings(design) : [];

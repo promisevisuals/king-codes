@@ -14,6 +14,7 @@ import { openInCreate } from "@/lib/handoff";
 import { DEFAULT_DESIGN } from "@/lib/qr/design";
 import { downloadDataUrl, downloadText, safeFileName, svgToPng } from "@/lib/qr/export";
 import { renderQrSvg } from "@/lib/qr/render";
+import { withAttribution } from "@/lib/qr/attribution";
 import { toCsv } from "@/lib/zip";
 
 type Tab = "insights" | "saved" | "dynamic";
@@ -287,6 +288,8 @@ const TYPE_LABEL: Record<string, string> = { qr: "QR", barcode: "Barcode", prote
 
 function Saved() {
   const navigate = useNavigate();
+  const { isPro, session, subscription } = useApp();
+  const attribute = !isPro && (!session || subscription !== null);
   const [codes, setCodes] = useState<SavedCode[] | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -337,8 +340,11 @@ function Saved() {
   }
 
   async function download(code: SavedCode) {
-    const p = codePreview(code);
-    if (!p) return toast.error("Couldn't draw this code.");
+    const base = codePreview(code);
+    if (!base) return toast.error("Couldn't draw this code.");
+    // Free-plan downloads carry the small "Made with King Codes" line, like on the Create screen.
+    const transparent = base.qr && !!code.design?.transparent;
+    const p = attribute ? withAttribution(base, { background: transparent ? null : "#FFFFFF" }) : base;
     downloadDataUrl(await svgToPng(p.svg, p.width, p.height, 1200), safeFileName(code.label, "png"));
   }
 
