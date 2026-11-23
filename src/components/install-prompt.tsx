@@ -132,20 +132,26 @@ export function InstallPrompt({ aboveTabBar = false }: { aboveTabBar?: boolean }
   );
 }
 
+/** A few warm invitations; one is picked each time so repeat shares don't feel copy-pasted. */
+const SHARE_MESSAGES = [
+  "👑 Found a gem! King Codes makes beautiful branded QR codes and barcodes for your business, with your logo and colours. Track every scan, run staff check-in, and it's priced in naira. Free to start! ✨",
+  "💸 No more spelling out your account number! With King Codes you make a 'Pay me' QR code: customers scan it and copy your details in one tap. It even reads OPay and bank pay codes. Try it free! 👑",
+  "📲 One app for every code: make stylish QR codes and barcodes, scan anything (menus, Wi-Fi, products, OPay and bank pay codes), lock content with a PIN and track staff attendance. King Codes, built for Nigerian businesses. 🇳🇬",
+  "✨ Make your business look premium in minutes! King Codes turns your links, menus, WhatsApp and bank details into gorgeous QR codes your customers will love to scan. Free to start, no stress. 👑",
+];
+
 /** Share the King Codes link with the phone's share sheet, or copy it. */
 export async function shareApp() {
-  const data = {
-    title: "King Codes",
-    text: "Make branded QR codes and barcodes, track scans and run staff check-in. Free to start.",
-    url: window.location.origin,
-  };
+  const message = SHARE_MESSAGES[Math.floor(Math.random() * SHARE_MESSAGES.length)];
+  const url = window.location.origin;
+  const data = { title: "King Codes 👑 QR codes, barcodes & Pay me codes", text: message, url };
   try {
     if (navigator.share) {
       await navigator.share(data);
       return;
     }
-    await navigator.clipboard.writeText(data.url);
-    toast.success("Link copied. Paste it to share King Codes.");
+    await navigator.clipboard.writeText(`${message}\n\n👉 ${url}`);
+    toast.success("Message and link copied. Paste it on WhatsApp to share King Codes.");
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") return;
     toast.error("Couldn't open sharing. The link is " + data.url);
