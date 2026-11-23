@@ -236,7 +236,7 @@ function ScanPage() {
                     <button type="button" onClick={() => setHit({ value: h.value, format: h.format ?? "history" })} className="w-full py-2.5 text-left">
                       <span className="flex items-center gap-1.5 truncate text-sm font-semibold text-ink">
                         {h.format && isLinearBarcode(h.format) ? <Barcode className="size-4 shrink-0 text-mute" /> : null}
-                        {h.value.split(/\r?\n/)[0]}
+                        {historyLabel(h.value)}
                       </span>
                       <span className="text-xs text-mute">{new Date(h.at).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short" })}</span>
                     </button>
@@ -249,6 +249,16 @@ function ScanPage() {
       </div>
     </div>
   );
+}
+
+function historyLabel(value: string) {
+  const meaning = interpretScan(value);
+  if (meaning.type === "payment") {
+    const c = meaning.code;
+    return `${c.provider || "Bank"} payment code${c.accountNumber ? ` · ${c.accountNumber}` : ""}${c.amount ? ` · ${formatMoney(c.amount, c.currency)}` : ""}`;
+  }
+  if (meaning.type === "bank") return `Pay ${meaning.accountName || meaning.bank} · ${meaning.accountNumber}`;
+  return value.split(/\r?\n/)[0];
 }
 
 function ScanResult({ value, format }: { value: string; format: string }) {
