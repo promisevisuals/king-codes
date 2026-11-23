@@ -6,7 +6,7 @@ import appCss from "../styles.css?url";
 
 const TITLE = "King Codes · QR codes, barcodes and staff check-in";
 const DESCRIPTION =
-  "Design branded QR codes and barcodes, track scans, protect content with a PIN and run QR staff attendance. Built for Nigerian businesses, priced in naira.";
+  "Design branded QR codes and barcodes, make 'Pay me' codes, scan anything (even OPay and bank pay codes), track scans, protect content with a PIN and run QR staff attendance. Built for Nigerian businesses, priced in naira.";
 
 // Applies the saved theme before first paint so there is no flash.
 const THEME_SCRIPT = `try{var t=localStorage.getItem("kc-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
