@@ -1,3 +1,5 @@
+import { buildPayLink, readPayLink, readPaymentCode, type PaymentCode } from "@/lib/qr/payment";
+
 /**
  * QR content types. Each kind turns form values into the exact text a phone camera understands.
  */
@@ -202,8 +204,8 @@ export const KINDS: KindDef[] = [
   },
   {
     kind: "bank",
-    name: "Bank transfer",
-    blurb: "Get paid faster",
+    name: "Pay me",
+    blurb: "Bank details anyone can copy",
     fields: [
       { key: "accountName", label: "Account name", type: "text", required: true },
       { key: "bank", label: "Bank", type: "text", placeholder: "GTBank, Opay, Moniepoint…", required: true, half: true },
@@ -211,19 +213,9 @@ export const KINDS: KindDef[] = [
       { key: "amount", label: "Amount in naira (optional)", type: "number", half: true },
       { key: "note", label: "Narration (optional)", type: "text", half: true },
     ],
-    build: (v) => {
-      const amount = Number(v.amount);
-      return [
-        "PAY TO",
-        `Account name: ${v.accountName.trim()}`,
-        `Bank: ${v.bank.trim()}`,
-        `Account number: ${v.accountNumber.replace(/\D/g, "")}`,
-        amount > 0 ? `Amount: NGN ${amount.toLocaleString("en-NG")}` : "",
-        v.note?.trim() ? `Narration: ${v.note.trim()}` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    },
+    // A link, not plain text: any phone camera opens a small page with the details and copy buttons.
+    build: (v) =>
+      buildPayLink({ accountName: v.accountName ?? "", bank: v.bank ?? "", accountNumber: v.accountNumber ?? "", amount: v.amount, note: v.note }),
     validate: (v) => {
       if (!v.accountName?.trim() || !v.bank?.trim()) return "Enter the account name and bank.";
       if (!/^\d{10}$/.test((v.accountNumber || "").replace(/\D/g, ""))) return "Nigerian account numbers have 10 digits.";
@@ -337,7 +329,8 @@ export type ScanMeaning =
   | { type: "protected-barcode"; id: string }
   | { type: "wifi"; ssid: string; password: string }
   | { type: "contact"; name: string }
-  | { type: "bank"; accountNumber: string; bank: string; accountName: string }
+  | { type: "bank"; accountNumber: string; bank: string; accountName: string; amount?: string; note?: string }
+  | { type: "payment"; code: PaymentCode }
   | { type: "phone"; number: string }
   | { type: "email"; address: string }
   | { type: "text" };
@@ -347,6 +340,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function interpretScan(raw: string): ScanMeaning {
   const value = raw.trim();
   if (UUID_RE.test(value)) return { type: "protected-barcode", id: value };
+  const payment = readPaymentCode(value);
+  if (payment) return { type: "payment", code: payment };
+  const payLink = readPayLink(value);
+  if (payLink) return { type: "bank", ...payLink };
   if (/^https?:\/\//i.test(value)) {
     try {
       return { type: "url", url: value, label: new URL(value).hostname.replace(/^www\./, "") };

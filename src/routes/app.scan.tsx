@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button, Notice, PageHeader, Panel } from "@/components/ui";
 import { interpretScan } from "@/lib/qr/content";
+import { formatMoney, type PaymentCode } from "@/lib/qr/payment";
 import { canUseCamera, scanFile, scanSource, warmUpBarcodeDecoder, type ScanHit } from "@/lib/scanner";
 import { checkDigitValid, formatName, gs1Origin, isBookNumber, isLinearBarcode, isProductNumber, lookupProduct, type ProductInfo } from "@/lib/barcode-info";
 import { adjustInventoryStock, findInventoryByBarcode, type KCInventoryProduct } from "@/lib/api/business";
@@ -235,7 +236,7 @@ function ScanPage() {
                     <button type="button" onClick={() => setHit({ value: h.value, format: h.format ?? "history" })} className="w-full py-2.5 text-left">
                       <span className="flex items-center gap-1.5 truncate text-sm font-semibold text-ink">
                         {h.format && isLinearBarcode(h.format) ? <Barcode className="size-4 shrink-0 text-mute" /> : null}
-                        {h.value.split(/\r?\n/)[0]}
+                        {historyLabel(h.value)}
                       </span>
                       <span className="text-xs text-mute">{new Date(h.at).toLocaleString("en-NG", { dateStyle: "medium", timeStyle: "short" })}</span>
                     </button>
@@ -248,6 +249,16 @@ function ScanPage() {
       </div>
     </div>
   );
+}
+
+function historyLabel(value: string) {
+  const meaning = interpretScan(value);
+  if (meaning.type === "payment") {
+    const c = meaning.code;
+    return `${c.provider || "Bank"} payment code${c.accountNumber ? ` · ${c.accountNumber}` : ""}${c.amount ? ` · ${formatMoney(c.amount, c.currency)}` : ""}`;
+  }
+  if (meaning.type === "bank") return `Pay ${meaning.accountName || meaning.bank} · ${meaning.accountNumber}`;
+  return value.split(/\r?\n/)[0];
 }
 
 function ScanResult({ value, format }: { value: string; format: string }) {
@@ -283,8 +294,11 @@ function ScanResult({ value, format }: { value: string; format: string }) {
           </p>
           <p className="font-display text-2xl tracking-wider text-ink">{meaning.accountNumber}</p>
           <p className="text-sm text-ink">{meaning.accountName}</p>
+          {meaning.amount ? <p className="mt-2 font-display text-xl text-ink">{formatMoney(meaning.amount)}</p> : null}
+          {meaning.note ? <p className="text-sm text-mute">For: {meaning.note}</p> : null}
         </div>
       ) : null}
+      {meaning.type === "payment" ? <PaymentCard code={meaning.code} /> : null}
       {meaning.type === "contact" ? (
         <div className="flex items-center gap-3 rounded-2xl bg-sunk p-4">
           <UserPlus className="size-6 text-gold-deep" />
@@ -292,7 +306,7 @@ function ScanResult({ value, format }: { value: string; format: string }) {
         </div>
       ) : null}
 
-      {barcode ? null : (
+      {barcode || meaning.type === "payment" ? null : (
         <>
           <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line p-3 font-sans text-sm text-ink">{value}</pre>
           <p className="text-xs text-mute">Format: {format === "history" ? "from your recent scans" : formatName(format)}</p>
@@ -313,8 +327,23 @@ function ScanResult({ value, format }: { value: string; format: string }) {
           </Button>
         ) : null}
         {meaning.type === "bank" ? (
-          <Button variant="primary" onClick={() => copy(meaning.accountNumber, "Account number copied.")}>
+          <Button variant="primary" onClick={() => copy(meaning.accountNumber, "Account number copied. Paste it in your bank app.")}>
             <Copy className="size-4" /> Copy account number
+          </Button>
+        ) : null}
+        {meaning.type === "bank" && meaning.amount ? (
+          <Button onClick={() => copy(meaning.amount ?? "", "Amount copied.")}>
+            <Copy className="size-4" /> Copy amount
+          </Button>
+        ) : null}
+        {meaning.type === "payment" && meaning.code.accountNumber ? (
+          <Button variant="primary" onClick={() => copy(meaning.code.accountNumber, "Account number copied. Paste it in your bank app.")}>
+            <Copy className="size-4" /> Copy account number
+          </Button>
+        ) : null}
+        {meaning.type === "payment" && meaning.code.amount ? (
+          <Button onClick={() => copy(Number(meaning.code.amount).toFixed(2), "Amount copied.")}>
+            <Copy className="size-4" /> Copy amount
           </Button>
         ) : null}
         {meaning.type === "contact" ? (
@@ -355,9 +384,45 @@ function ScanResult({ value, format }: { value: string; format: string }) {
           </a>
         ) : null}
         <Button onClick={() => copy(value)}>
-          <Copy className="size-4" /> {barcode ? "Copy number" : "Copy text"}
+          <Copy className="size-4" /> {barcode ? "Copy number" : meaning.type === "payment" ? "Copy code" : "Copy text"}
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** A bank "Pay me" code from OPay, a bank or another app (NIBSS NQR / EMV QR). Read only. */
+function PaymentCard({ code }: { code: PaymentCode }) {
+  const issuer = code.provider || code.merchantName || "a bank app";
+  return (
+    <div className="space-y-3">
+      <div className="rounded-2xl bg-sunk p-4">
+        <p className="flex items-center gap-2 text-sm text-mute">
+          <Landmark className="size-4" /> {code.scheme === "NQR" ? "Nigerian bank payment code (NQR)" : "Payment code"}
+        </p>
+        <p className="mt-1 text-sm text-mute">Pay to {issuer} account</p>
+        {code.accountNumber ? (
+          <p className="font-display text-3xl tracking-wider text-ink">{code.accountNumber.replace(/(\d{3})(\d{3})(\d{4})/, "$1 $2 $3")}</p>
+        ) : code.paymentId ? (
+          <p className="break-all font-mono text-lg text-ink">ID {code.paymentId}</p>
+        ) : null}
+        {code.merchantName ? <p className="text-sm text-mute">Code issued by {code.merchantName}</p> : null}
+        <p className="mt-3 font-display text-2xl text-ink">
+          {code.amount ? formatMoney(code.amount, code.currency) : <span className="text-base text-mute">No amount set: the payer types it</span>}
+        </p>
+        {code.reference ? <p className="text-sm text-mute">Reference: {code.reference}</p> : null}
+        <div className="mt-3 flex flex-wrap gap-2 text-xs font-semibold">
+          {code.checksumOk ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-ok-soft px-2.5 py-1 text-ok"><CheckCircle2 className="size-3.5" /> Code read correctly</span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-warn-soft px-2.5 py-1 text-warn"><TriangleAlert className="size-3.5" /> Code may be damaged, rescan</span>
+          )}
+        </div>
+      </div>
+      <p className="text-sm text-mute">
+        To pay: open {code.provider === "OPay" ? "OPay or your bank app" : "your bank app"} and use <strong className="text-ink">Scan to pay</strong> on this code, or send a transfer to the account above. Your bank app shows the
+        person's name before you confirm. Check it matches. King Codes only reads the code; it never moves money.
+      </p>
     </div>
   );
 }
