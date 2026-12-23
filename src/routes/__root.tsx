@@ -1,6 +1,7 @@
 import { createRootRoute, HeadContent, Outlet, Scripts, useRouterState } from "@tanstack/react-router";
 import { PV_SPLASH_SCRIPT, PvSplash } from "@/components/pv-brand";
 import { Toaster } from "sonner";
+import { LegalHost } from "@/components/legal-notice";
 import { AppStateProvider } from "@/lib/app-state";
 import appCss from "../styles.css?url";
 
@@ -63,6 +64,7 @@ function RootDocument() {
         <AppStateProvider>
           <Outlet />
         </AppStateProvider>
+        <LegalHost />
         <Toaster position="top-center" theme="system" richColors closeButton={false} duration={3000} />
         <Scripts />
       </body>

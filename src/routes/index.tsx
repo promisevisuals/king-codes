@@ -246,7 +246,7 @@ function Landing() {
             <Link to="/app" className="hover:text-ink">Open the app</Link>
             <Link to="/advertise" className="hover:text-ink">Advertise with us</Link>
           </nav>
-          <p>© {new Date().getFullYear()} King Codes</p>
+          <p>© {new Date().getFullYear()} PromiseVisuals Digital Services</p>
         </div>
         <div className="border-t border-line py-5">
           <PvSignature />

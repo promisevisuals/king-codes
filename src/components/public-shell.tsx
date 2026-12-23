@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { AppIcon } from "@/components/brand";
+import { LegalLink } from "@/components/legal-notice";
 
 /** Frame for pages that people reach by scanning someone else's code. */
 export function PublicShell({ children }: { children: ReactNode }) {
@@ -12,6 +13,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           <AppIcon className="size-6" /> Made with King Codes
         </Link>
         <p className="mt-2 text-xs text-mute">A product of PROMISEVISUALS · Made in Nigeria</p>
+        <LegalLink className="text-xs text-mute" />
       </footer>
     </main>
   );

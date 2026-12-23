@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { useState } from "react";
 import { CrownMark } from "@/components/brand";
+import { LegalLink } from "@/components/legal-notice";
 
 /** Runs before first paint: shows the opening splash once per browser session. */
 export const PV_SPLASH_SCRIPT = `try{if(sessionStorage.getItem("pv-splash")){document.documentElement.setAttribute("data-pv-seen","1")}else{sessionStorage.setItem("pv-splash","1")}}catch(e){}`;
@@ -45,6 +46,7 @@ export function PvSignature({ tone = "ink", className }: { tone?: "ink" | "ivory
       <span className="pv-sig-made">
         <NgFlag /> Proudly made in Nigeria
       </span>
+      <LegalLink />
     </p>
   );
 }
