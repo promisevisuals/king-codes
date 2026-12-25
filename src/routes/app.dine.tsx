@@ -6,7 +6,7 @@
  */
 import { createFileRoute, Link } from "@tanstack/react-router";
 import clsx from "clsx";
-import { AlarmClock, BellRing, Check, CreditCard, Eye, Printer, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
+import { AlarmClock, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
 import { toDataURL } from "qrcode";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -36,10 +36,13 @@ import {
   openTable,
   type OrderStatus,
   recentReviews,
+  resetStationKey,
   resetTableCode,
   saveItem,
   saveVenue,
   setOrderStatus,
+  type Station,
+  stationUrl,
   tableUrl,
   updateTable,
 } from "@/lib/api/dine";
@@ -133,7 +136,7 @@ function DinePage() {
             options={[
               { value: "live", label: "Live" },
               { value: "menu", label: "Menu" },
-              { value: "tables", label: "Tables & QR" },
+              { value: "tables", label: "Tables & screens" },
               { value: "report", label: "Sales & reviews" },
               { value: "settings", label: "Settings" },
             ]}
@@ -141,7 +144,12 @@ function DinePage() {
           <div className="mt-5">
             {tab === "live" && <LiveBoard orgId={orgId} venue={venue} />}
             {tab === "menu" && <MenuEditor orgId={orgId} venue={venue} />}
-            {tab === "tables" && <TablesEditor orgId={orgId} venue={venue} />}
+            {tab === "tables" && (
+              <div className="grid gap-5">
+                <TablesEditor orgId={orgId} venue={venue} />
+                <StationLinks orgId={orgId} venue={venue} onChanged={setVenue} />
+              </div>
+            )}
             {tab === "report" && <Report orgId={orgId} venue={venue} />}
             {tab === "settings" && (
               <Panel title="Venue settings">
@@ -200,6 +208,7 @@ const PAY_LABEL: Record<DineVisit["payment"], string> = { unpaid: "Not paid", po
 
 function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
   const [tables, setTables] = useState<DineTable[]>([]);
+  const [stationOf, setStationOf] = useState<Record<string, Station>>({});
   const [board, setBoard] = useState<{ visits: DineVisit[]; orders: DineOrder[]; calls: DineCall[] } | null>(null);
   const [prefs, setPrefsState] = useState<DevicePrefs>(loadPrefs);
   const prefsRef = useRef(prefs);
@@ -217,7 +226,12 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
   const refresh = useCallback(async () => {
     try {
       const b = await liveBoard(orgId);
-      const keys = [...b.orders.filter((o) => o.status === "pending").map((o) => "o" + o.id), ...b.calls.map((c) => "c" + c.id)];
+      const keys = [
+        ...b.orders.filter((o) => o.status === "pending").map((o) => "o" + o.id),
+        ...b.calls.map((c) => "c" + c.id),
+        // a kitchen or bar marking its part ready also alerts the waiters
+        ...b.orders.flatMap((o) => Object.keys(o.station_done ?? {}).map((st) => `r${o.id}${st}`)),
+      ];
       if (seen.current && keys.some((k) => !seen.current!.has(k))) playSound(prefsRef.current);
       seen.current = new Set(keys);
       setBoard(b);
@@ -228,6 +242,9 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
 
   useEffect(() => {
     listTables(orgId).then(setTables).catch(() => setTables([]));
+    listItems(orgId)
+      .then((items) => setStationOf(Object.fromEntries(items.map((i) => [i.id, i.station ?? "kitchen"]))))
+      .catch(() => setStationOf({}));
     void refresh();
     const t = window.setInterval(() => void refresh(), 5000);
     return () => window.clearInterval(t);
@@ -242,11 +259,16 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
     (o: DineOrder, at: number) => {
       const mins = (at - new Date(o.created_at).getTime()) / 60000;
       if (o.status === "pending") return mins >= venue.accept_alert_min ? "accept" : "";
-      if (o.status === "accepted" || o.status === "preparing") return mins >= venue.serve_alert_min ? "serve" : "";
+      if (o.status === "accepted" || o.status === "preparing") return mins >= venue.serve_alert_min && !readyRef.current(o) ? "serve" : "";
       return "";
     },
     [venue.accept_alert_min, venue.serve_alert_min],
   );
+  const readyRef = useRef<(o: DineOrder) => boolean>(() => false);
+  readyRef.current = (o) => {
+    const need = [...new Set(o.items.filter((l) => !l.unavailable).map((l) => stationOf[l.id] ?? "kitchen"))];
+    return need.length > 0 && need.every((st) => o.station_done?.[st as Station]);
+  };
   const lastLate = useRef(0);
   useEffect(() => {
     if (!board || !prefs.lateRepeat) return;
@@ -274,6 +296,13 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
   const openVisit = board.visits.find((v) => v.id === openId);
 
   const lateCount = queue.filter((o) => lateOf(o, now)).length;
+  /** Stations this order needs, and which of them have marked their part ready. */
+  const readiness = (o: DineOrder) => {
+    const need = [...new Set(o.items.filter((l) => !l.unavailable).map((l) => stationOf[l.id] ?? "kitchen"))] as Station[];
+    const done = need.filter((st) => o.station_done?.[st]);
+    return { need, done, all: need.length > 0 && done.length === need.length };
+  };
+  const readyCount = queue.filter((o) => o.status !== "pending" && readiness(o).all).length;
   return (
     <div className="kd-board grid gap-5" data-board-theme={prefs.theme}>
       <div className="flex flex-wrap items-center gap-3">
@@ -292,6 +321,12 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
       {venue.bank_changed_at && Date.now() - new Date(venue.bank_changed_at).getTime() < 7 * 86400000 && (
         <Notice tone="warn">
           The bank details guests pay into were changed on {new Date(venue.bank_changed_at).toLocaleString()}. If you didn't do this, check Settings now.
+        </Notice>
+      )}
+      {readyCount > 0 && (
+        <Notice tone="ok">
+          <Check className="mr-1 inline size-4" />
+          {readyCount === 1 ? "1 order is" : `${readyCount} orders are`} ready. Take {readyCount === 1 ? "it" : "them"} to the table, then tap Served.
         </Notice>
       )}
       {lateCount > 0 && (
@@ -334,13 +369,30 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
                 key={o.id}
                 className={clsx(
                   "rounded-2xl border p-4",
-                  lateOf(o, now) ? "border-danger bg-danger-soft ring-2 ring-danger/40" : o.status === "pending" ? "border-gold bg-gold-soft/50" : "border-line",
+                  o.status !== "pending" && readiness(o).all
+                    ? "border-ok bg-ok-soft ring-2 ring-ok/40"
+                    : lateOf(o, now)
+                      ? "border-danger bg-danger-soft ring-2 ring-danger/40"
+                      : o.status === "pending"
+                        ? "border-gold bg-gold-soft/50"
+                        : "border-line",
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
                   <b className="font-display text-lg">{tableName(o.table_id)}</b>
-                  <span className="rounded-full bg-sunk px-2.5 py-0.5 text-xs font-semibold">{STATUS_LABEL[o.status]}</span>
+                  <span className="rounded-full bg-sunk px-2.5 py-0.5 text-xs font-semibold">
+                    {o.status !== "pending" && readiness(o).all ? "Ready to serve" : STATUS_LABEL[o.status]}
+                  </span>
                 </div>
+                {o.status !== "pending" && readiness(o).need.length > 1 && (
+                  <p className="mt-1 flex flex-wrap gap-1.5 text-xs">
+                    {readiness(o).need.map((st) => (
+                      <span key={st} className={clsx("rounded-full px-2 py-0.5 font-semibold", o.station_done?.[st] ? "bg-ok-soft text-ink" : "bg-sunk text-mute")}>
+                        {st === "bar" ? "Bar" : "Kitchen"} {o.station_done?.[st] ? "ready" : "making"}
+                      </span>
+                    ))}
+                  </p>
+                )}
                 <p className={clsx("text-xs", lateOf(o, now) ? "font-semibold text-danger" : "text-mute")}>
                   {new Date(o.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · waiting {Math.max(0, Math.floor((now - new Date(o.created_at).getTime()) / 60000))} min
                   {lateOf(o, now) === "accept" && " · not accepted yet"}
@@ -441,6 +493,85 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
         />
       )}
     </div>
+  );
+}
+
+/** Links for kitchen and bar tablets. They open without a password; a new link cancels the old one. */
+function StationLinks({ orgId, venue, onChanged }: { orgId: string; venue: DineVenue; onChanged: (v: DineVenue) => void }) {
+  const [qr, setQr] = useState<Record<string, string>>({});
+  const screens: { id: Station | "all"; label: string; hint: string; icon: typeof ChefHat }[] = [
+    { id: "kitchen", label: "Kitchen screen", hint: "Food only", icon: ChefHat },
+    { id: "bar", label: "Bar screen", hint: "Drinks only", icon: Wine },
+    { id: "all", label: "One screen for everything", hint: "For small places with one counter", icon: Monitor },
+  ];
+  useEffect(() => {
+    void (async () => {
+      const out: Record<string, string> = {};
+      for (const sc of ["kitchen", "bar", "all"] as const) out[sc] = await toDataURL(stationUrl(venue.station_key, sc), { margin: 1, width: 360 });
+      setQr(out);
+    })();
+  }, [venue.station_key]);
+  return (
+    <Panel
+      title="Kitchen and bar screens"
+      description="Open one of these links on a tablet, phone or TV browser in the kitchen or bar. Orders appear there as tickets. Staff tap Ready, and the waiters see it on the Live screen."
+      action={
+        <Button
+          size="sm"
+          variant="ghost"
+          title="Use this if a link was shared with the wrong person or a tablet was lost."
+          onClick={async () => {
+            if (!window.confirm("Make new screen links? Tablets on the old links stop working, so you'll open the new links on them.")) return;
+            try {
+              await resetStationKey(orgId);
+              const v = await getVenue(orgId);
+              if (v) onChanged(v);
+              toast.success("New links made. Open them on your screens.");
+            } catch (e) {
+              toast.error(errText(e));
+            }
+          }}
+        >
+          <RefreshCw className="size-4" /> New links
+        </Button>
+      }
+    >
+      <div className="grid gap-4 md:grid-cols-3">
+        {screens.map((sc) => {
+          const url = stationUrl(venue.station_key, sc.id);
+          const Icon = sc.icon;
+          return (
+            <div key={sc.id} className="grid gap-3 rounded-2xl border border-line p-4">
+              <div className="flex items-center gap-2">
+                <Icon className="size-5 text-gold-deep" />
+                <div>
+                  <b className="block">{sc.label}</b>
+                  <span className="text-xs text-mute">{sc.hint}</span>
+                </div>
+              </div>
+              {qr[sc.id] && <img src={qr[sc.id]} alt={`QR code to open the ${sc.label.toLowerCase()}`} className="mx-auto size-36 rounded-lg bg-white p-1" />}
+              <p className="text-center text-xs text-mute">Scan with the kitchen or bar tablet</p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(url).then(() => toast.success("Link copied"));
+                  }}
+                >
+                  <Copy className="size-4" /> Copy link
+                </Button>
+                <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-semibold hover:bg-sunk">
+                  <Eye className="size-4" /> Open
+                </a>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-4 text-sm text-mute">
+        Each menu item says which screen makes it (Menu tab: tap Kitchen or Bar to switch). Keep these links private: anyone with one can see orders and mark them ready, but can't see money, bank details or change the menu.
+      </p>
+    </Panel>
   );
 }
 
@@ -647,6 +778,22 @@ function MenuEditor({ orgId, venue }: { orgId: string; venue: DineVenue }) {
                       {i.description ? <p className="text-sm text-mute">{i.description}</p> : null}
                     </div>
                     <b>{money(i.price, venue.currency)}</b>
+                    <button
+                      type="button"
+                      title="Which screen makes this. Tap to switch."
+                      className={clsx("flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold", i.station === "bar" ? "bg-gold-soft" : "bg-sunk")}
+                      onClick={async () => {
+                        try {
+                          await saveItem({ id: i.id, org_id: orgId, name: i.name, price: i.price, station: i.station === "bar" ? "kitchen" : "bar" });
+                          void load();
+                        } catch (err) {
+                          toast.error(errText(err));
+                        }
+                      }}
+                    >
+                      {i.station === "bar" ? <Wine className="size-3.5" /> : <ChefHat className="size-3.5" />}
+                      {i.station === "bar" ? "Bar" : "Kitchen"}
+                    </button>
                     <label className="flex items-center gap-2 text-sm">
                       <input
                         type="checkbox"
@@ -696,6 +843,7 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
     price: item.price != null ? String(item.price) : "",
     photo_url: item.photo_url || "",
     available: item.available ?? true,
+    station: (item.station ?? (/(drink|cocktail|beer|wine|spirit|soft|juice|water|whisk|shot|mocktail|smoothie|coffee|tea)/i.test(item.category || "") ? "bar" : "kitchen")) as Station,
   });
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
@@ -713,6 +861,7 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
         price,
         photo_url: f.photo_url.trim() || null,
         available: f.available,
+        station: f.station,
       });
       onSaved();
     } catch (err) {
@@ -743,6 +892,16 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
         </Field>
         <Field label="Photo link" optional hint="Paste a link to a photo of the dish or drink.">
           <Input value={f.photo_url} onChange={(e) => setF({ ...f, photo_url: e.target.value })} placeholder="https://" />
+        </Field>
+        <Field label="Made by" hint="Orders for this item go to that screen.">
+          <Segmented<Station>
+            value={f.station}
+            onChange={(v) => setF({ ...f, station: v })}
+            options={[
+              { value: "kitchen", label: "Kitchen" },
+              { value: "bar", label: "Bar" },
+            ]}
+          />
         </Field>
         <Toggle checked={f.available} onChange={(v) => setF({ ...f, available: v })} label="Available to order" />
         <div className="flex justify-between gap-2">

@@ -24,6 +24,7 @@ export type DineVenue = {
   accepting_orders: boolean;
   accept_alert_min: number;
   serve_alert_min: number;
+  station_key: string;
   bank_changed_at?: string | null;
 };
 export type DineTable = { id: string; org_id: string; name: string; token: string; active: boolean; sort: number };
@@ -37,7 +38,9 @@ export type DineItem = {
   photo_url: string | null;
   available: boolean;
   sort: number;
+  station: Station;
 };
+export type Station = "kitchen" | "bar";
 export type OrderLine = { id: string; name: string; price: number; qty: number; note?: string | null; unavailable?: boolean };
 export type OrderStatus = "pending" | "accepted" | "preparing" | "served" | "rejected";
 export type DineOrder = {
@@ -50,6 +53,7 @@ export type DineOrder = {
   status: OrderStatus;
   created_at: string;
   updated_at: string;
+  station_done?: Partial<Record<Station, string>>;
 };
 export type Payment = "unpaid" | "pos_requested" | "receipt_uploaded" | "paid";
 export type DineVisit = {
@@ -82,6 +86,12 @@ export const money = (n: number, currency = "₦") => `${currency}${Math.round(n
 export function tableUrl(token: string) {
   const origin = typeof window !== "undefined" ? window.location.origin : "https://kingcodes.promisevisuals.com";
   return `${origin}/t/${token}`;
+}
+
+/** The secret link a kitchen or bar tablet opens. No sign-in needed; "New link" in the dashboard cancels it. */
+export function stationUrl(key: string, station: Station | "all") {
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://kingcodes.promisevisuals.com";
+  return `${origin}/k/${key}?s=${station}`;
 }
 
 /* ───────── Staff (signed in, organisation owner) ───────── */
@@ -134,6 +144,13 @@ export async function markLineFinished(order: DineOrder, index: number, alsoSold
   await rest(`kc_dine_orders?id=eq.${q(order.id)}`, json("PATCH", { items, total, ...(allGone ? { status: "rejected" } : {}), updated_at: new Date().toISOString() }));
   const line = order.items[index];
   if (alsoSoldOut && line) await rest(`kc_dine_items?id=eq.${q(line.id)}`, json("PATCH", { available: false }));
+}
+/** Makes a new kitchen/bar screen link. Screens still on the old link stop working. */
+export async function resetStationKey(orgId: string) {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const station_key = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
+  await rest(`kc_dine_venues?org_id=eq.${q(orgId)}`, json("PATCH", { station_key }));
+  return station_key;
 }
 /** Gives a table a new secret code. The old printed card stops working at once. */
 export async function resetTableCode(id: string) {
@@ -232,3 +249,21 @@ export function shrinkImage(file: File, maxSide = 1400, quality = 0.72): Promise
     img.src = url;
   });
 }
+
+/* ───────── Kitchen and bar screens (secret link, no sign-in) ───────── */
+
+export type StationTicket = {
+  id: string;
+  status: "accepted" | "preparing";
+  note: string | null;
+  created_at: string;
+  station_done: Partial<Record<Station, string>>;
+  table: string;
+  guest: string | null;
+  lines: { name: string; qty: number; note: string | null; station: Station }[];
+};
+export type StationView = { venue: { name: string; serve_min: number }; orders: StationTicket[] };
+export const stationView = (key: string, station: Station | "all") =>
+  rest<StationView>(`rpc/kc_dine_station_view`, json("POST", { p_key: key, p_station: station }));
+export const stationMark = (key: string, order: string, station: Station, action: "start" | "ready" | "undo") =>
+  rest(`rpc/kc_dine_station_mark`, json("POST", { p_key: key, p_order: order, p_station: station, p_action: action }));

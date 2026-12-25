@@ -6,21 +6,23 @@ export type BoardTheme = "light" | "dark" | "bright";
 export type SoundId = "chime" | "bell" | "dingdong" | "marimba" | "alarm";
 export type DevicePrefs = { sound: SoundId; volume: number; muted: boolean; theme: BoardTheme; lateRepeat: boolean };
 
-const KEY = "kc-dine-device";
+const KEY = "kc-dine-prefs";
 const DEFAULTS: DevicePrefs = { sound: "chime", volume: 0.7, muted: false, theme: "light", lateRepeat: true };
 
-export function loadPrefs(): DevicePrefs {
+/** `scope` keeps a kitchen/bar screen's choices separate from the Live screen on the same device. */
+export function loadPrefs(scope = "", base: Partial<DevicePrefs> = {}): DevicePrefs {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || "{}") as Partial<DevicePrefs>;
+    const raw = JSON.parse(localStorage.getItem(KEY + scope) || "{}") as Partial<DevicePrefs>;
+    if (scope) return { ...DEFAULTS, ...base, ...raw };
     if (localStorage.getItem("kc-dine-sound") === "off" && raw.muted === undefined) raw.muted = true;
     return { ...DEFAULTS, ...raw };
   } catch {
     return DEFAULTS;
   }
 }
-export function savePrefs(p: DevicePrefs) {
+export function savePrefs(p: DevicePrefs, scope = "") {
   try {
-    localStorage.setItem(KEY, JSON.stringify(p));
+    localStorage.setItem(KEY + scope, JSON.stringify(p));
   } catch {
     /* private mode: keep for this visit only */
   }
