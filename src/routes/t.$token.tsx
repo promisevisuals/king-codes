@@ -450,6 +450,10 @@ function TableView({
                   </li>
                 ))}
               </ul>
+              {(o.status === "pending" || o.status === "accepted" || o.status === "preparing") &&
+                Date.now() - new Date(o.created_at).getTime() > (venue.serve_min ?? 20) * 60000 && (
+                  <ChaseButton token={token} asked={(visit.open_calls ?? []).includes("chase")} reload={reload} flash={flash} />
+                )}
               {o.items.some((l) => l.unavailable) && (
                 <p className="kd-sorry">
                   Sorry, {o.items.filter((l) => l.unavailable).map((l) => l.name).join(" and ")} {o.items.filter((l) => l.unavailable).length > 1 ? "have" : "has"} just run out. It has been taken off your bill. You can choose something else from the menu.
@@ -479,6 +483,35 @@ function TableView({
       </div>
       {(visit.payment === "paid" || visit.payment === "receipt_uploaded") && !visit.rated && <RateCard token={token} visitId={visit.id} reload={reload} flash={flash} />}
     </section>
+  );
+}
+
+/** Shown when an order is taking longer than the venue's target. Sends a "where is my order?" alert to staff. */
+function ChaseButton({ token, asked, reload, flash }: { token: string; asked: boolean; reload: () => Promise<void>; flash: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  if (asked) return <p className="kd-chase is-sent">We've reminded the staff about your order.</p>;
+  return (
+    <div className="kd-chase">
+      <span>Taking longer than usual?</span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await guestCall(token, "chase");
+            flash("We've reminded the staff about your order");
+            await reload();
+          } catch (e) {
+            flash(e instanceof Error ? e.message : "Please wave to a waiter.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Remind the staff
+      </button>
+    </div>
   );
 }
 

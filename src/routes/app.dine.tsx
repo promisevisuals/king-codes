@@ -1,11 +1,12 @@
 /**
  * King Codes Dine dashboard: the restaurant's side of table ordering.
  * Live (orders, waiter calls, bills) · Menu · Tables & QR · Settings · Sales & reviews.
- * The live board refreshes every few seconds and beeps when something new arrives.
+ * The live board refreshes every few seconds, plays this device's chosen sound for anything new,
+ * and reminds staff about orders that pass the venue's target times.
  */
 import { createFileRoute, Link } from "@tanstack/react-router";
 import clsx from "clsx";
-import { BellRing, Check, CreditCard, Eye, Printer, Receipt, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
+import { AlarmClock, BellRing, Check, CreditCard, Eye, Printer, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
 import { toDataURL } from "qrcode";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -43,6 +44,7 @@ import {
   updateTable,
 } from "@/lib/api/dine";
 import { useApp } from "@/lib/app-state";
+import { type BoardTheme, type DevicePrefs, loadPrefs, playSound, savePrefs, SOUNDS, type SoundId } from "@/lib/dine-device";
 
 export const Route = createFileRoute("/app/dine")({ component: DinePage });
 
@@ -193,33 +195,21 @@ const NEXT: Partial<Record<OrderStatus, { to: OrderStatus; label: string }>> = {
   preparing: { to: "served", label: "Served" },
 };
 const STATUS_LABEL: Record<OrderStatus, string> = { pending: "New", accepted: "Accepted", preparing: "Preparing", served: "Served", rejected: "Rejected" };
-const CALL_LABEL: Record<DineCall["kind"], string> = { waiter: "is calling a waiter", pos: "wants to pay by card (bring the POS)", cash: "wants to pay cash", receipt: "uploaded a transfer receipt" };
+const CALL_LABEL: Record<DineCall["kind"], string> = { waiter: "is calling a waiter", pos: "wants to pay by card (bring the POS)", cash: "wants to pay cash", receipt: "uploaded a transfer receipt", chase: "is asking about their order (taking long)" };
 const PAY_LABEL: Record<DineVisit["payment"], string> = { unpaid: "Not paid", pos_requested: "Waiting for POS or cash", receipt_uploaded: "Receipt to check", paid: "Paid" };
-
-function beep() {
-  try {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    [0, 0.18].forEach((t) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.frequency.value = 880;
-      g.gain.setValueAtTime(0.0001, ctx.currentTime + t);
-      g.gain.exponentialRampToValueAtTime(0.3, ctx.currentTime + t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.16);
-      o.connect(g).connect(ctx.destination);
-      o.start(ctx.currentTime + t);
-      o.stop(ctx.currentTime + t + 0.18);
-    });
-  } catch {
-    /* no audio */
-  }
-}
 
 function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
   const [tables, setTables] = useState<DineTable[]>([]);
   const [board, setBoard] = useState<{ visits: DineVisit[]; orders: DineOrder[]; calls: DineCall[] } | null>(null);
-  const [sound, setSound] = useState(() => localStorage.getItem("kc-dine-sound") !== "off");
+  const [prefs, setPrefsState] = useState<DevicePrefs>(loadPrefs);
+  const prefsRef = useRef(prefs);
+  const setPrefs = (p: DevicePrefs) => {
+    prefsRef.current = p;
+    setPrefsState(p);
+    savePrefs(p);
+  };
+  const [showDevice, setShowDevice] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const [openId, setOpenId] = useState("");
   const seen = useRef<Set<string> | null>(null);
   const cur = venue.currency;
@@ -228,7 +218,7 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
     try {
       const b = await liveBoard(orgId);
       const keys = [...b.orders.filter((o) => o.status === "pending").map((o) => "o" + o.id), ...b.calls.map((c) => "c" + c.id)];
-      if (seen.current && keys.some((k) => !seen.current!.has(k)) && localStorage.getItem("kc-dine-sound") !== "off") beep();
+      if (seen.current && keys.some((k) => !seen.current!.has(k))) playSound(prefsRef.current);
       seen.current = new Set(keys);
       setBoard(b);
     } catch {
@@ -242,6 +232,30 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
     const t = window.setInterval(() => void refresh(), 5000);
     return () => window.clearInterval(t);
   }, [orgId, refresh]);
+
+  // Timers on each order tick every 15 s. Late orders replay a reminder sound once a minute.
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(t);
+  }, []);
+  const lateOf = useCallback(
+    (o: DineOrder, at: number) => {
+      const mins = (at - new Date(o.created_at).getTime()) / 60000;
+      if (o.status === "pending") return mins >= venue.accept_alert_min ? "accept" : "";
+      if (o.status === "accepted" || o.status === "preparing") return mins >= venue.serve_alert_min ? "serve" : "";
+      return "";
+    },
+    [venue.accept_alert_min, venue.serve_alert_min],
+  );
+  const lastLate = useRef(0);
+  useEffect(() => {
+    if (!board || !prefs.lateRepeat) return;
+    const anyLate = board.orders.some((o) => lateOf(o, now)) || board.calls.some((c) => c.kind === "chase");
+    if (anyLate && now - lastLate.current >= 60000) {
+      lastLate.current = now;
+      playSound(prefs, "late");
+    }
+  }, [board, now, prefs, lateOf]);
 
   const tableName = (id: string) => tables.find((t) => t.id === id)?.name ?? "Table";
   const act = async (fn: () => Promise<unknown>) => {
@@ -259,24 +273,19 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
   const totalOf = (visitId: string) => board.orders.filter((o) => o.visit_id === visitId && o.status !== "rejected").reduce((n, o) => n + o.total, 0);
   const openVisit = board.visits.find((v) => v.id === openId);
 
+  const lateCount = queue.filter((o) => lateOf(o, now)).length;
   return (
-    <div className="grid gap-5">
+    <div className="kd-board grid gap-5" data-board-theme={prefs.theme}>
       <div className="flex flex-wrap items-center gap-3">
         <Notice tone={venue.accepting_orders ? "ok" : "warn"}>
           {venue.accepting_orders ? "Taking orders from tables." : "Table ordering is paused (Settings)."}{" "}
           {venue.require_approval ? "New orders wait for you to accept them." : "New orders go straight to preparing."}
         </Notice>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            const next = !sound;
-            setSound(next);
-            localStorage.setItem("kc-dine-sound", next ? "on" : "off");
-            if (next) beep();
-          }}
-        >
-          {sound ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />} Sound {sound ? "on" : "off"}
+        <Button size="sm" variant="ghost" onClick={() => setPrefs({ ...prefs, muted: !prefs.muted })} aria-pressed={!prefs.muted}>
+          {prefs.muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />} Sound {prefs.muted ? "off" : "on"}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setShowDevice(true)}>
+          <Settings2 className="size-4" /> This device
         </Button>
       </div>
 
@@ -285,12 +294,18 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
           The bank details guests pay into were changed on {new Date(venue.bank_changed_at).toLocaleString()}. If you didn't do this, check Settings now.
         </Notice>
       )}
+      {lateCount > 0 && (
+        <Notice tone="warn">
+          <AlarmClock className="mr-1 inline size-4" />
+          {lateCount === 1 ? "1 order is" : `${lateCount} orders are`} taking longer than your target. They are marked in red below.
+        </Notice>
+      )}
       {board.calls.length > 0 && (
         <Panel title="Needs attention">
           <ul className="grid gap-2">
             {board.calls.map((c) => (
-              <li key={c.id} className={clsx("flex flex-wrap items-center gap-3 rounded-xl p-3", c.kind === "waiter" ? "bg-warn-soft" : "bg-gold-soft")}>
-                {c.kind === "receipt" ? <Receipt className="size-5" /> : c.kind === "waiter" ? <BellRing className="size-5" /> : <CreditCard className="size-5" />}
+              <li key={c.id} className={clsx("flex flex-wrap items-center gap-3 rounded-xl p-3", c.kind === "chase" ? "bg-danger-soft" : c.kind === "waiter" ? "bg-warn-soft" : "bg-gold-soft")}>
+                {c.kind === "receipt" ? <Receipt className="size-5" /> : c.kind === "chase" ? <AlarmClock className="size-5" /> : c.kind === "waiter" ? <BellRing className="size-5" /> : <CreditCard className="size-5" />}
                 <span className="flex-1">
                   <b>{tableName(c.table_id)}</b> {CALL_LABEL[c.kind]}
                   <span className="text-mute"> · {new Date(c.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
@@ -315,12 +330,22 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {queue.map((o) => (
-              <li key={o.id} className={clsx("rounded-2xl border p-4", o.status === "pending" ? "border-gold bg-gold-soft/50" : "border-line")}>
+              <li
+                key={o.id}
+                className={clsx(
+                  "rounded-2xl border p-4",
+                  lateOf(o, now) ? "border-danger bg-danger-soft ring-2 ring-danger/40" : o.status === "pending" ? "border-gold bg-gold-soft/50" : "border-line",
+                )}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <b className="font-display text-lg">{tableName(o.table_id)}</b>
                   <span className="rounded-full bg-sunk px-2.5 py-0.5 text-xs font-semibold">{STATUS_LABEL[o.status]}</span>
                 </div>
-                <p className="text-xs text-mute">{new Date(o.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>
+                <p className={clsx("text-xs", lateOf(o, now) ? "font-semibold text-danger" : "text-mute")}>
+                  {new Date(o.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · waiting {Math.max(0, Math.floor((now - new Date(o.created_at).getTime()) / 60000))} min
+                  {lateOf(o, now) === "accept" && " · not accepted yet"}
+                  {lateOf(o, now) === "serve" && " · late"}
+                </p>
                 <ul className="my-2 grid gap-1 text-[15px]">
                   {o.items.map((l, i) => (
                     <li key={i} className="flex items-start gap-2">
@@ -404,6 +429,7 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
         )}
       </Panel>
 
+      {showDevice && <DeviceDialog prefs={prefs} onChange={setPrefs} onClose={() => setShowDevice(false)} />}
       {openVisit && (
         <BillDialog
           visit={openVisit}
@@ -415,6 +441,76 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
         />
       )}
     </div>
+  );
+}
+
+const THEMES: { id: BoardTheme; label: string; hint: string }[] = [
+  { id: "light", label: "Light", hint: "Daytime" },
+  { id: "dark", label: "Dark", hint: "Dim lounges, easier on the eyes at night" },
+  { id: "bright", label: "High contrast", hint: "Big, bold text for kitchens and bars" },
+];
+
+/** Sound and look for this one device. Each waiter's phone or tablet keeps its own choice. */
+function DeviceDialog({ prefs, onChange, onClose }: { prefs: DevicePrefs; onChange: (p: DevicePrefs) => void; onClose: () => void }) {
+  return (
+    <Dialog open onClose={onClose} title="This device">
+      <div className="grid gap-5">
+        <p className="text-sm text-mute">These choices only change this phone or tablet. Other staff can pick their own.</p>
+        <Field label="Alert sound">
+          <div className="flex gap-2">
+            <Select value={prefs.sound} onChange={(e) => onChange({ ...prefs, sound: e.target.value as SoundId })}>
+              {SOUNDS.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.label}
+                </option>
+              ))}
+            </Select>
+            <Button type="button" onClick={() => playSound({ ...prefs, muted: false })}>
+              <Volume2 className="size-4" /> Test
+            </Button>
+          </div>
+        </Field>
+        <Field label={`Volume (${Math.round(prefs.volume * 100)}%)`}>
+          <input
+            type="range"
+            min={10}
+            max={100}
+            step={10}
+            value={Math.round(prefs.volume * 100)}
+            onChange={(e) => onChange({ ...prefs, volume: Number(e.target.value) / 100 })}
+            onPointerUp={() => playSound({ ...prefs, muted: false })}
+            className="w-full accent-[var(--color-gold)]"
+          />
+        </Field>
+        <Toggle
+          checked={prefs.lateRepeat}
+          onChange={(v) => onChange({ ...prefs, lateRepeat: v })}
+          label="Remind me about late orders"
+          description="Plays a lower sound once a minute while an order is late or a guest asks about their order."
+        />
+        <div className="grid gap-2">
+          <span className="text-sm font-semibold">Screen look</span>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {THEMES.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => onChange({ ...prefs, theme: t.id })}
+                className={clsx("rounded-xl border p-3 text-left", prefs.theme === t.id ? "border-gold ring-2 ring-gold" : "border-line")}
+                aria-pressed={prefs.theme === t.id}
+              >
+                <span className={clsx("kd-theme-swatch mb-2 block h-8 rounded-lg", `is-${t.id}`)} />
+                <b className="block">{t.label}</b>
+                <span className="text-xs text-mute">{t.hint}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <Button variant="primary" onClick={onClose}>
+          Done
+        </Button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -826,6 +922,8 @@ function SettingsForm({ orgId, venue, defaultName, onSaved }: { orgId: string; v
     ask_guest_name: venue?.ask_guest_name ?? true,
     ask_guest_phone: venue?.ask_guest_phone ?? false,
     accepting_orders: venue?.accepting_orders ?? true,
+    accept_alert_min: venue?.accept_alert_min ?? 3,
+    serve_alert_min: venue?.serve_alert_min ?? 20,
     bank_name: venue?.bank_name || "",
     account_name: venue?.account_name || "",
     account_number: venue?.account_number || "",
@@ -893,6 +991,16 @@ function SettingsForm({ orgId, venue, defaultName, onSaved }: { orgId: string; v
         <Toggle checked={f.require_open_table} onChange={(v) => set("require_open_table", v)} label="A waiter opens the table first" description="Guests can only order after staff open their table on the Live screen." />
         <Toggle checked={f.ask_guest_name} onChange={(v) => set("ask_guest_name", v)} label="Ask for the guest's first name (optional for them)" />
         <Toggle checked={f.ask_guest_phone} onChange={(v) => set("ask_guest_phone", v)} label="Ask for a phone number (optional for them)" />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <h3 className="font-display text-lg sm:col-span-2">Late order reminders</h3>
+        <p className="-mt-3 text-sm text-mute sm:col-span-2">If an order takes longer than this, it turns red on the Live screen and staff devices play a reminder. Guests also get a button to ask about it.</p>
+        <Field label="Accept a new order within (minutes)">
+          <Input type="number" min={1} max={60} value={f.accept_alert_min} onChange={(e) => set("accept_alert_min", Math.min(60, Math.max(1, Number(e.target.value) || 3)))} className="w-28" />
+        </Field>
+        <Field label="Serve an order within (minutes)">
+          <Input type="number" min={5} max={180} value={f.serve_alert_min} onChange={(e) => set("serve_alert_min", Math.min(180, Math.max(5, Number(e.target.value) || 20)))} className="w-28" />
+        </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
         <h3 className="font-display text-lg sm:col-span-3">Bank transfer details</h3>

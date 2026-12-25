@@ -350,3 +350,29 @@
 .kd-order-lines li.is-gone span:first-child { text-decoration: line-through; color: var(--kd-mute); }
 .kd-order-lines li.is-gone span:last-child { color: #b42318; font-weight: 700; font-size: 13px; }
 .kd-sorry { margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: #fdecea; color: #7a1a12; font-size: 14px; line-height: 1.4; }
+
+/* Dine Live screen: per-device look (set in "This device") */
+.kd-board[data-board-theme="dark"] {
+  --color-paper: #0f0c14; --color-card: #1a1622; --color-sunk: #241e2f; --color-ink: #f2eee6; --color-mute: #b3acbf;
+  --color-line: #342d42; --color-gold: #e2b955; --color-gold-deep: #e8c46c; --color-gold-soft: #3a3017;
+  --color-ok-soft: #12301f; --color-danger: #ff8a80; --color-danger-soft: #3a1616; --color-warn-soft: #3a2a10;
+  background: var(--color-paper); color: var(--color-ink); padding: 16px; border-radius: 20px; margin: -4px;
+}
+.kd-board[data-board-theme="bright"] {
+  --color-paper: #ffffff; --color-card: #ffffff; --color-sunk: #eeeeee; --color-ink: #000000; --color-mute: #333333;
+  --color-line: #000000; --color-gold: #b07d00; --color-gold-deep: #7a5600; --color-gold-soft: #ffe9a8;
+  --color-ok-soft: #c9f2d6; --color-danger: #c00000; --color-danger-soft: #ffd6d6; --color-warn-soft: #ffe3b3;
+  background: #fff; color: #000; font-size: 1.12rem;
+}
+.kd-board[data-board-theme="bright"] li.rounded-2xl { border-width: 2px; }
+.kd-board[data-board-theme="bright"] .text-xs { font-size: 0.9rem; }
+.kd-theme-swatch.is-light { background: linear-gradient(90deg, #faf8f3 60%, #d4a63a 60%); border: 1px solid #e7e1d4; }
+.kd-theme-swatch.is-dark { background: linear-gradient(90deg, #1a1622 60%, #e2b955 60%); }
+.kd-theme-swatch.is-bright { background: linear-gradient(90deg, #fff 60%, #000 60%); border: 2px solid #000; }
+
+/* Guest: "Taking longer than usual?" */
+.kd-chase { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-radius: 12px; background: #fff4e0; color: #6b4300; font-size: 14px; }
+.kd-chase span { flex: 1; min-width: 10em; }
+.kd-chase button { border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 700; background: var(--kd-accent, #d4a63a); color: #fff; cursor: pointer; }
+.kd-chase button:disabled { opacity: .6; }
+.kd-chase.is-sent { background: #e8f5ee; color: #14532d; }

@@ -22,6 +22,8 @@ export type DineVenue = {
   account_name: string | null;
   account_number: string | null;
   accepting_orders: boolean;
+  accept_alert_min: number;
+  serve_alert_min: number;
   bank_changed_at?: string | null;
 };
 export type DineTable = { id: string; org_id: string; name: string; token: string; active: boolean; sort: number };
@@ -64,7 +66,7 @@ export type DineVisit = {
   opened_at: string;
   closed_at: string | null;
 };
-export type CallKind = "waiter" | "pos" | "receipt" | "cash";
+export type CallKind = "waiter" | "pos" | "receipt" | "cash" | "chase";
 export type DineCall = { id: string; visit_id: string | null; table_id: string; kind: CallKind; done: boolean; created_at: string };
 
 const q = encodeURIComponent;
@@ -182,6 +184,7 @@ export type GuestView = {
     ask_name: boolean;
     ask_phone: boolean;
     needs_open: boolean;
+    serve_min?: number;
     bank: { bank: string | null; name: string | null; number: string } | null;
   };
   table: { name: string };
@@ -203,7 +206,7 @@ export const placeOrder = (token: string, items: { id: string; qty: number; note
     `rpc/kc_dine_place_order`,
     json("POST", { p_token: token, p_items: items, p_note: extra.note || null, p_device: extra.device || null, p_name: extra.name || null, p_phone: extra.phone || null }),
   );
-export const guestCall = (token: string, kind: "waiter" | "pos" | "cash") => rest(`rpc/kc_dine_guest_call`, json("POST", { p_token: token, p_kind: kind }));
+export const guestCall = (token: string, kind: "waiter" | "pos" | "cash" | "chase") => rest(`rpc/kc_dine_guest_call`, json("POST", { p_token: token, p_kind: kind }));
 export const uploadReceipt = (token: string, image: string) => rest(`rpc/kc_dine_upload_receipt`, json("POST", { p_token: token, p_image: image }));
 export const rateVisit = (token: string, visitId: string, rating: number, review?: string) =>
   rest(`rpc/kc_dine_rate`, json("POST", { p_token: token, p_visit: visitId, p_rating: rating, p_review: review || null }));
