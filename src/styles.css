@@ -345,5 +345,5 @@
 @keyframes kd-rise { from { transform: translateY(24px); opacity: 0; } }
 @keyframes kd-fade { from { opacity: 0; } }
 @keyframes kd-spin { to { transform: rotate(360deg); } }
-@media (min-width: 720px) { .kd-hero { padding: 36px max(24px, calc(50% - 360px)) 40px; } .kd-menu, .kd-table-view, .kd-pad { max-width: 760px; margin: 0 auto; } }
+@media (min-width: 720px) { .kd-hero { padding: 36px max(24px, calc(50% - 360px)) 40px; } .kd-tabs, .kd-cats { padding-left: max(12px, calc(50% - 380px)); padding-right: max(12px, calc(50% - 380px)); } .kd-menu, .kd-table-view, .kd-pad { max-width: 760px; margin: 0 auto; } }
 @media (prefers-reduced-motion: reduce) { .kd-cartbar, .kd-sheet, .kd-sheet-wrap, .kd-toast { animation: none; } }
