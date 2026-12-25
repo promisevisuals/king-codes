@@ -28,6 +28,11 @@ export type DineVenue = {
   waiter_key: string;
   translations?: Record<string, { welcome?: string; tagline?: string }>;
   guest_langs?: string[];
+  rewards_on?: boolean;
+  earn_per?: number;
+  point_value?: number;
+  min_redeem?: number;
+  birthday_treat?: string | null;
   bank_changed_at?: string | null;
 };
 export type DineTable = { id: string; org_id: string; name: string; token: string; active: boolean; sort: number };
@@ -73,6 +78,12 @@ export type DineVisit = {
   payment: Payment;
   paid_method: string | null;
   paid_amount: number;
+  discount?: number;
+  points_discount?: number;
+  manual_discount?: number;
+  points_used?: number;
+  discount_note?: string | null;
+  member_id?: string | null;
   rating: number | null;
   review: string | null;
   opened_at: string;
@@ -133,7 +144,7 @@ export async function saveItem(item: Partial<DineItem> & { org_id: string; name:
 export const deleteItem = (id: string) => rest(`kc_dine_items?id=eq.${q(id)}`, { method: "DELETE" });
 
 // Every visit column except the receipt photo, which is only downloaded when someone opens it.
-const VISIT_COLS = "id,table_id,status,opened_by_staff,guest_name,guest_phone,payment,paid_method,paid_amount,rating,review,opened_at,closed_at";
+const VISIT_COLS = "id,table_id,status,opened_by_staff,guest_name,guest_phone,payment,paid_method,paid_amount,discount,points_discount,manual_discount,points_used,discount_note,member_id,rating,review,opened_at,closed_at";
 
 /** Everything the live board needs: open visits, their orders and open calls. */
 export async function liveBoard(orgId: string) {
@@ -242,6 +253,9 @@ export type GuestView = {
     bank: { bank: string | null; name: string | null; number: string } | null;
     tr?: Record<string, { welcome?: string; tagline?: string }> | null;
     langs?: string[];
+    vid?: string;
+    rewards?: { earn_per: number; point_value: number; min_redeem: number } | null;
+    offers?: GuestOffer[];
   };
   table: { name: string };
   items: (Omit<DineItem, "org_id" | "sort" | "stock" | "low_stock_at" | "sold_out_auto" | "translations"> & {
@@ -255,6 +269,9 @@ export type GuestView = {
     rated: boolean;
     total: number;
     paid?: number;
+    discount?: number;
+    points_used?: number;
+    discount_note?: string | null;
     payments?: Omit<PayPart, "created_at" | "paid_at">[];
     orders: Pick<DineOrder, "id" | "items" | "total" | "status" | "note" | "created_at">[];
     open_calls: CallKind[];
@@ -410,3 +427,61 @@ export async function uploadMenuPhoto(orgId: string, file: File): Promise<string
   if (!res.ok) throw new Error(res.status === 413 ? "That photo is too big. Try another." : "The photo didn't upload. Please try again.");
   return `${url}/storage/v1/object/public/dine-photos/${path}`;
 }
+
+/* ───────── Rewards ───────── */
+
+export type GuestOffer = { id: string; title: string; details: string | null; members_only: boolean; until: string | null };
+export type MemberCard = {
+  missing?: boolean;
+  name: string | null;
+  points: number;
+  visits: number;
+  value: number;
+  linked_here: boolean;
+  earned_here: number;
+  used_here: number;
+  birthday: boolean;
+  birthday_treat: string | null;
+  offers: GuestOffer[];
+};
+const cardKey = (vid: string) => `kc-dine-card-${vid}`;
+export function savedCard(vid: string | undefined): string | null {
+  if (!vid) return null;
+  try {
+    return localStorage.getItem(cardKey(vid));
+  } catch {
+    return null;
+  }
+}
+export function saveCard(vid: string, token: string | null) {
+  try {
+    if (token) localStorage.setItem(cardKey(vid), token);
+    else localStorage.removeItem(cardKey(vid));
+  } catch {
+    /* private mode */
+  }
+}
+export function cardUrl(vid: string, token: string) {
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://kingcodes.promisevisuals.com";
+  return `${origin}/card/${vid}/${token}`;
+}
+export const memberJoin = (token: string, p: { name?: string; phone?: string; offers_ok?: boolean; birth_month?: number | null; birth_day?: number | null }) =>
+  rest<string>(`rpc/kc_dine_member_join`, json("POST", { p_token: token, p_name: p.name ?? null, p_phone: p.phone ?? null, p_offers_ok: !!p.offers_ok, p_birth_month: p.birth_month ?? null, p_birth_day: p.birth_day ?? null }));
+export const memberView = (token: string, card: string) => rest<MemberCard | null>(`rpc/kc_dine_member_view`, json("POST", { p_token: token, p_card: card }));
+export const memberRedeem = (token: string, card: string, points?: number) =>
+  rest<{ points: number; amount: number }>(`rpc/kc_dine_member_redeem`, json("POST", { p_token: token, p_card: card, p_points: points ?? null }));
+
+// Manager
+export type Member = { id: string; name: string | null; phone: string | null; offers_ok: boolean; birth_month: number | null; birth_day: number | null; points: number; visits: number; spent: number; last_visit: string | null; created_at: string };
+export const listMembers = (orgId: string) =>
+  rest<Member[]>(`kc_dine_members?org_id=eq.${q(orgId)}&select=id,name,phone,offers_ok,birth_month,birth_day,points,visits,spent,last_visit,created_at&order=last_visit.desc.nullslast&limit=2000`);
+export const adjustPoints = (memberId: string, change: number, note: string) => rest<number>(`rpc/kc_dine_staff_adjust_points`, json("POST", { p_member: memberId, p_change: change, p_note: note }));
+export const staffDiscount = (visitId: string, amount: number, note: string) => rest(`rpc/kc_dine_staff_discount`, json("POST", { p_visit: visitId, p_amount: amount, p_note: note }));
+export const refundPoints = (visitId: string) => rest(`rpc/kc_dine_staff_refund_points`, json("POST", { p_visit: visitId }));
+export type Offer = { id: string; org_id: string; title: string; details: string | null; days: number[] | null; starts: string | null; ends: string | null; members_only: boolean; active: boolean };
+export const listOffers = (orgId: string) => rest<Offer[]>(`kc_dine_offers?org_id=eq.${q(orgId)}&select=*&order=created_at.asc`);
+export async function saveOffer(o: Partial<Offer> & { org_id: string; title: string }) {
+  if (o.id) await rest(`kc_dine_offers?id=eq.${q(o.id)}`, json("PATCH", o));
+  else await rest(`kc_dine_offers`, json("POST", o));
+}
+export const deleteOffer = (id: string) => rest(`kc_dine_offers?id=eq.${q(id)}`, { method: "DELETE" });

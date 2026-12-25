@@ -6,7 +6,7 @@
  */
 import { createFileRoute, Link } from "@tanstack/react-router";
 import clsx from "clsx";
-import { AlarmClock, Camera, ClipboardList, Languages, History, PackagePlus, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
+import { AlarmClock, Cake, Camera, Gift, Search, Sparkles, ClipboardList, Languages, History, PackagePlus, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
 import { toDataURL } from "qrcode";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -59,6 +59,15 @@ import {
   waiterUrl,
   tableUrl,
   updateTable,
+  adjustPoints,
+  deleteOffer,
+  listMembers,
+  listOffers,
+  type Member,
+  type Offer,
+  refundPoints,
+  saveOffer,
+  staffDiscount,
   uploadMenuPhoto,
 } from "@/lib/api/dine";
 import { useApp } from "@/lib/app-state";
@@ -66,7 +75,7 @@ import { type BoardTheme, type DevicePrefs, loadPrefs, playSound, savePrefs, SOU
 
 export const Route = createFileRoute("/app/dine")({ component: DinePage });
 
-type Tab = "live" | "menu" | "stock" | "tables" | "settings" | "report";
+type Tab = "live" | "menu" | "stock" | "rewards" | "tables" | "settings" | "report";
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Please try again.");
 
 function DinePage() {
@@ -152,6 +161,7 @@ function DinePage() {
               { value: "live", label: "Live" },
               { value: "menu", label: "Menu" },
               { value: "stock", label: "Stock" },
+              { value: "rewards", label: "Rewards" },
               { value: "tables", label: "Tables, staff & screens" },
               { value: "report", label: "Sales & reviews" },
               { value: "settings", label: "Settings" },
@@ -161,6 +171,7 @@ function DinePage() {
             {tab === "live" && <LiveBoard orgId={orgId} venue={venue} />}
             {tab === "menu" && <MenuEditor orgId={orgId} venue={venue} />}
             {tab === "stock" && <StockPage orgId={orgId} venue={venue} />}
+            {tab === "rewards" && <RewardsPage orgId={orgId} venue={venue} onSaved={setVenue} />}
             {tab === "tables" && (
               <div className="grid gap-5">
                 <TablesEditor orgId={orgId} venue={venue} />
@@ -320,7 +331,8 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
   if (!board) return <p className="text-mute">Loading live orders…</p>;
   const queue = board.orders.filter((o) => o.status === "pending" || o.status === "accepted" || o.status === "preparing");
   const visitOf = (tableId: string) => board.visits.find((v) => v.table_id === tableId);
-  const totalOf = (visitId: string) => board.orders.filter((o) => o.visit_id === visitId && o.status !== "rejected").reduce((n, o) => n + o.total, 0);
+  const totalOf = (visitId: string) =>
+    Math.max(0, board.orders.filter((o) => o.visit_id === visitId && o.status !== "rejected").reduce((n, o) => n + o.total, 0) - (board.visits.find((v) => v.id === visitId)?.discount ?? 0));
   const openVisit = board.visits.find((v) => v.id === openId);
 
   const lateCount = queue.filter((o) => lateOf(o, now)).length;
@@ -789,6 +801,379 @@ function DeviceDialog({ prefs, onChange, onClose }: { prefs: DevicePrefs; onChan
   );
 }
 
+/* ───────── Rewards ───────── */
+
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function RewardsPage({ orgId, venue, onSaved }: { orgId: string; venue: DineVenue; onSaved: (v: DineVenue) => void }) {
+  const [f, setF] = useState({
+    rewards_on: venue.rewards_on ?? false,
+    earn_per: String(venue.earn_per ?? 100),
+    point_value: String(venue.point_value ?? 10),
+    min_redeem: String(venue.min_redeem ?? 100),
+    birthday_treat: venue.birthday_treat ?? "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [members, setMembers] = useState<Member[] | null>(null);
+  const [offers, setOffers] = useState<Offer[]>([]);
+  const [find, setFind] = useState("");
+  const [editOffer, setEditOffer] = useState<Partial<Offer> | null>(null);
+  const [adjust, setAdjust] = useState<Member | null>(null);
+  const load = useCallback(() => {
+    listMembers(orgId).then(setMembers).catch(() => setMembers([]));
+    listOffers(orgId).then(setOffers).catch(() => setOffers([]));
+  }, [orgId]);
+  useEffect(load, [load]);
+  const n = (v: string, d: number) => Math.max(1, Math.round(Number(v) || d));
+  const pct = Math.round((n(f.point_value, 10) / n(f.earn_per, 100)) * 1000) / 10;
+  const save = async () => {
+    setBusy(true);
+    try {
+      await saveVenue({
+        org_id: orgId,
+        display_name: venue.display_name,
+        rewards_on: f.rewards_on,
+        earn_per: n(f.earn_per, 100),
+        point_value: n(f.point_value, 10),
+        min_redeem: n(f.min_redeem, 100),
+        birthday_treat: f.birthday_treat.trim() || null,
+      });
+      const v = await getVenue(orgId);
+      if (v) onSaved(v);
+      toast.success("Saved");
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const shown = (members ?? []).filter((m) => !find.trim() || `${m.name ?? ""} ${m.phone ?? ""}`.toLowerCase().includes(find.trim().toLowerCase()));
+  const optedIn = (members ?? []).filter((m) => m.offers_ok && m.phone);
+  const soonBirthdays = (members ?? []).filter((m) => {
+    if (!m.birth_month || !m.birth_day) return false;
+    const now = new Date();
+    for (let d = 0; d <= 7; d++) {
+      const x = new Date(now.getTime() + d * 86400000);
+      if (x.getMonth() + 1 === m.birth_month && x.getDate() === m.birth_day) return true;
+    }
+    return false;
+  });
+  const owed = (members ?? []).reduce((s2, m) => s2 + m.points, 0) * n(f.point_value, 10);
+
+  return (
+    <div className="grid gap-5">
+      <Panel title="Rewards for returning guests" description="Guests join from the menu with one tap. Their card stays on their phone, so nobody can use another person's points.">
+        <div className="grid gap-4">
+          <Toggle checked={f.rewards_on} onChange={(v) => setF({ ...f, rewards_on: v })} label="Turn on rewards" description="Shows “Join rewards” on the guest menu and lets members use points on their bill." />
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label={`1 point for every (${venue.currency})`}>
+              <Input inputMode="numeric" value={f.earn_per} onChange={(e) => setF({ ...f, earn_per: e.target.value.replace(/\D/g, "") })} />
+            </Field>
+            <Field label={`Each point is worth (${venue.currency})`}>
+              <Input inputMode="numeric" value={f.point_value} onChange={(e) => setF({ ...f, point_value: e.target.value.replace(/\D/g, "") })} />
+            </Field>
+            <Field label="Points needed before use">
+              <Input inputMode="numeric" value={f.min_redeem} onChange={(e) => setF({ ...f, min_redeem: e.target.value.replace(/\D/g, "") })} />
+            </Field>
+          </div>
+          <Notice tone={pct > 15 ? "warn" : "ok"}>
+            Guests get <b>{pct}%</b> back. A guest who spends {money(10000, venue.currency)} earns {Math.floor(10000 / n(f.earn_per, 100))} points, worth {money(Math.floor(10000 / n(f.earn_per, 100)) * n(f.point_value, 10), venue.currency)} next time.
+            {pct > 15 ? " That's generous. Most venues give 5–10%." : ""}
+          </Notice>
+          <Field label="Birthday treat" optional hint="Members who added their birthday see this during their birthday week.">
+            <Input value={f.birthday_treat} onChange={(e) => setF({ ...f, birthday_treat: e.target.value })} placeholder="e.g. A free mocktail on us" maxLength={200} />
+          </Field>
+          <div>
+            <Button variant="primary" busy={busy} onClick={() => void save()}>
+              Save rewards
+            </Button>
+          </div>
+        </div>
+      </Panel>
+
+      <Panel
+        title="Offers"
+        description="Shown at the top of the guest menu when they're on. Choose days and times for happy hours. Give the discount on the bill (Give a discount) when the guest asks."
+        action={
+          <Button variant="primary" onClick={() => setEditOffer({ title: "", active: true, members_only: false, days: null })}>
+            <Sparkles className="size-4" /> Add offer
+          </Button>
+        }
+      >
+        {offers.length === 0 ? (
+          <p className="text-mute">No offers yet. For example: “Happy hour: cocktails 2 for 1”, Fridays 5pm to 8pm.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {offers.map((o) => (
+              <li key={o.id} className="flex flex-wrap items-center gap-3 py-3">
+                <div className="min-w-48 flex-1">
+                  <b className={clsx(!o.active && "text-mute line-through")}>{o.title}</b>
+                  <p className="text-sm text-mute">
+                    {o.days?.length ? o.days.map((d) => DAY_NAMES[d]).join(", ") : "Every day"}
+                    {o.starts && o.ends ? ` · ${o.starts.slice(0, 5)}–${o.ends.slice(0, 5)}` : ""}
+                    {o.members_only ? " · members only" : ""}
+                  </p>
+                </div>
+                <Toggle checked={o.active} onChange={(v) => void saveOffer({ id: o.id, org_id: orgId, title: o.title, active: v }).then(load)} label={o.active ? "On" : "Off"} />
+                <Button size="sm" onClick={() => setEditOffer(o)}>
+                  Edit
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Members" value={String(members?.length ?? 0)} />
+        <Stat label="Agreed to offers" value={String(optedIn.length)} />
+        <Stat label="Birthdays this week" value={String(soonBirthdays.length)} />
+        <Stat label="Points not yet used" value={money(owed, venue.currency)} sub="what members could still take off bills" />
+      </div>
+
+      <Panel
+        title="Members"
+        action={
+          optedIn.length > 0 ? (
+            <Button
+              size="sm"
+              onClick={() =>
+                void navigator.clipboard
+                  ?.writeText(optedIn.map((m) => `${m.name ?? ""}\t${m.phone}`).join("\n"))
+                  .then(() => toast.success(`Copied ${optedIn.length} numbers. Paste them into a WhatsApp broadcast list.`))
+              }
+            >
+              <Copy className="size-4" /> Copy numbers ({optedIn.length})
+            </Button>
+          ) : null
+        }
+      >
+        <div className="mb-3 flex items-center gap-2">
+          <Search className="size-4 text-mute" />
+          <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find by name or phone" className="max-w-xs" />
+        </div>
+        {!members ? (
+          <p className="text-mute">Loading…</p>
+        ) : shown.length === 0 ? (
+          <p className="text-mute">{members.length ? "No one matches." : "No members yet. When rewards are on, guests join from the menu."}</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[620px] text-left text-sm">
+              <thead className="text-mute">
+                <tr className="border-b border-line">
+                  <th className="py-2 pr-3 font-semibold">Member</th>
+                  <th className="py-2 pr-3 font-semibold">Visits</th>
+                  <th className="py-2 pr-3 font-semibold">Spent</th>
+                  <th className="py-2 pr-3 font-semibold">Points</th>
+                  <th className="py-2 pr-3 font-semibold">Last visit</th>
+                  <th className="py-2 font-semibold">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.slice(0, 300).map((m) => (
+                  <tr key={m.id} className="border-b border-line last:border-0">
+                    <td className="py-2 pr-3">
+                      <b>{m.name || "No name"}</b>
+                      {soonBirthdays.includes(m) && <Cake className="ml-1 inline size-4 text-gold-deep" aria-label="Birthday this week" />}
+                      <span className="block text-xs text-mute">
+                        {m.phone ?? "No phone"}
+                        {m.offers_ok ? " · offers OK" : ""}
+                      </span>
+                    </td>
+                    <td className="py-2 pr-3">{m.visits}</td>
+                    <td className="py-2 pr-3">{money(m.spent, venue.currency)}</td>
+                    <td className="py-2 pr-3">
+                      <b>{m.points}</b>
+                    </td>
+                    <td className="py-2 pr-3 text-mute">{m.last_visit ? new Date(m.last_visit).toLocaleDateString() : "–"}</td>
+                    <td className="py-2 text-right">
+                      <Button size="sm" variant="ghost" onClick={() => setAdjust(m)}>
+                        Points
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
+
+      {editOffer && (
+        <OfferDialog
+          orgId={orgId}
+          offer={editOffer}
+          onClose={() => setEditOffer(null)}
+          onSaved={() => {
+            setEditOffer(null);
+            load();
+          }}
+        />
+      )}
+      {adjust && (
+        <AdjustPointsDialog
+          member={adjust}
+          onClose={() => setAdjust(null)}
+          onSaved={() => {
+            setAdjust(null);
+            load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function OfferDialog({ orgId, offer, onClose, onSaved }: { orgId: string; offer: Partial<Offer>; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({
+    title: offer.title ?? "",
+    details: offer.details ?? "",
+    days: offer.days ?? [],
+    timed: !!(offer.starts && offer.ends),
+    starts: offer.starts?.slice(0, 5) ?? "17:00",
+    ends: offer.ends?.slice(0, 5) ?? "20:00",
+    members_only: offer.members_only ?? false,
+  });
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog open onClose={onClose} title={offer.id ? "Edit offer" : "Add offer"}>
+      <form
+        className="grid gap-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!f.title.trim()) return toast.error("Give the offer a title.");
+          setBusy(true);
+          try {
+            await saveOffer({
+              id: offer.id,
+              org_id: orgId,
+              title: f.title.trim(),
+              details: f.details.trim() || null,
+              days: f.days.length && f.days.length < 7 ? f.days.slice().sort() : null,
+              starts: f.timed ? f.starts : null,
+              ends: f.timed ? f.ends : null,
+              members_only: f.members_only,
+              active: offer.active ?? true,
+            });
+            onSaved();
+          } catch (err) {
+            toast.error(errText(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <Field label="Title">
+          <Input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={80} placeholder="e.g. Happy hour: cocktails 2 for 1" autoFocus />
+        </Field>
+        <Field label="Details" optional>
+          <Input value={f.details} onChange={(e) => setF({ ...f, details: e.target.value })} maxLength={300} placeholder="e.g. Ask your waiter" />
+        </Field>
+        <div className="grid gap-2">
+          <span className="text-sm font-semibold">Days</span>
+          <div className="flex flex-wrap gap-1.5">
+            {DAY_NAMES.map((d, i) => {
+              const on = f.days.includes(i);
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={on}
+                  className={clsx("rounded-full border px-3 py-1.5 text-sm font-semibold", on ? "border-gold bg-gold-soft" : "border-line text-mute")}
+                  onClick={() => setF({ ...f, days: on ? f.days.filter((x) => x !== i) : [...f.days, i] })}
+                >
+                  {d}
+                </button>
+              );
+            })}
+          </div>
+          <span className="text-xs text-mute">{f.days.length === 0 || f.days.length === 7 ? "Every day" : ""}</span>
+        </div>
+        <Toggle checked={f.timed} onChange={(v) => setF({ ...f, timed: v })} label="Only at certain times" />
+        {f.timed && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="From">
+              <Input type="time" value={f.starts} onChange={(e) => setF({ ...f, starts: e.target.value })} />
+            </Field>
+            <Field label="Until">
+              <Input type="time" value={f.ends} onChange={(e) => setF({ ...f, ends: e.target.value })} />
+            </Field>
+          </div>
+        )}
+        <Toggle checked={f.members_only} onChange={(v) => setF({ ...f, members_only: v })} label="Members only" description="Only guests with a rewards card see it. A good reason to join." />
+        <div className="flex justify-between gap-2">
+          {offer.id ? (
+            <Button
+              type="button"
+              variant="danger"
+              onClick={() => {
+                if (!window.confirm("Delete this offer?")) return;
+                void deleteOffer(offer.id!).then(onSaved).catch((e) => toast.error(errText(e)));
+              }}
+            >
+              Delete
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button type="submit" variant="primary" busy={busy}>
+            Save offer
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function AdjustPointsDialog({ member, onClose, onSaved }: { member: Member; onClose: () => void; onSaved: () => void }) {
+  const [mode, setMode] = useState<"add" | "remove">("add");
+  const [qty, setQty] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog open onClose={onClose} title={`${member.name || "Member"} · ${member.points} points`}>
+      <form
+        className="grid gap-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const n = Math.round(Number(qty) || 0);
+          if (n <= 0) return toast.error("Enter how many points.");
+          setBusy(true);
+          try {
+            await adjustPoints(member.id, mode === "add" ? n : -n, note.trim());
+            toast.success("Points updated");
+            onSaved();
+          } catch (err) {
+            toast.error(errText(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <Segmented<"add" | "remove">
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "add", label: "Add points" },
+            { value: "remove", label: "Remove points" },
+          ]}
+        />
+        <Field label="Points">
+          <Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, ""))} autoFocus />
+        </Field>
+        <Field label="Reason" hint="Kept in the history. E.g. moved from old phone, apology, mistake.">
+          <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
+        </Field>
+        <Button type="submit" variant="primary" busy={busy}>
+          Save
+        </Button>
+      </form>
+    </Dialog>
+  );
+}
+
 /* ───────── Stock ───────── */
 
 const REASON_LABEL: Record<StockMove["reason"], string> = {
@@ -1153,7 +1538,11 @@ function BillDialog({
   const [receipts, setReceipts] = useState<Record<string, string | null>>({});
   const [oldReceipt, setOldReceipt] = useState<string | null>(null);
   const [method, setMethod] = useState<PayMethod>("pos");
-  const total = orders.filter((o) => o.status !== "rejected").reduce((n, o) => n + o.total, 0);
+  const subtotal = orders.filter((o) => o.status !== "rejected").reduce((n, o) => n + o.total, 0);
+  const total = Math.max(0, subtotal - (visit.discount ?? 0));
+  const [discountOpen, setDiscountOpen] = useState(false);
+  const [discAmt, setDiscAmt] = useState(String(visit.manual_discount || ""));
+  const [discNote, setDiscNote] = useState(visit.discount_note ?? "");
 
   const loadParts = useCallback(() => listPayments(visit.id).then(setParts).catch(() => setParts([])), [visit.id]);
   useEffect(() => {
@@ -1196,6 +1585,53 @@ function BillDialog({
           ))}
         </ul>
 
+        {((visit.discount ?? 0) > 0 || discountOpen) && (
+          <div className="grid gap-2 rounded-xl border border-line p-3">
+            <div className="flex justify-between text-sm">
+              <span>Items</span>
+              <span>{money(subtotal, currency)}</span>
+            </div>
+            {(visit.points_discount ?? 0) > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span className="flex items-center gap-1.5">
+                  <Gift className="size-4 text-gold-deep" /> Rewards: {visit.points_used} points
+                  <Button size="sm" variant="ghost" onClick={() => window.confirm("Remove the points discount? The points go back to the guest's card.") && void act(() => refundPoints(visit.id))}>
+                    Undo
+                  </Button>
+                </span>
+                <span className="text-ok">−{money(visit.points_discount ?? 0, currency)}</span>
+              </div>
+            )}
+            {(visit.manual_discount ?? 0) > 0 && !discountOpen && (
+              <div className="flex justify-between text-sm">
+                <span>Discount{visit.discount_note ? ` · ${visit.discount_note}` : ""}</span>
+                <span className="text-ok">−{money(visit.manual_discount ?? 0, currency)}</span>
+              </div>
+            )}
+            {discountOpen && (
+              <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void act(() => staffDiscount(visit.id, Math.round(Number(discAmt.replace(/\D/g, "")) || 0), discNote)).then(() => setDiscountOpen(false));
+                }}
+              >
+                <Field label={`Discount (${currency})`} className="w-36">
+                  <Input inputMode="numeric" autoFocus value={discAmt} onChange={(e) => setDiscAmt(e.target.value.replace(/\D/g, ""))} placeholder="0" />
+                </Field>
+                <Field label="Reason" optional className="min-w-40 flex-1">
+                  <Input value={discNote} onChange={(e) => setDiscNote(e.target.value)} placeholder="e.g. Happy hour, birthday, regular" />
+                </Field>
+                <Button type="submit" size="sm" variant="primary">
+                  Save
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setDiscountOpen(false)}>
+                  Cancel
+                </Button>
+              </form>
+            )}
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="rounded-xl bg-sunk p-3">
             <span className="block text-xs text-mute">Total</span>
@@ -1307,6 +1743,11 @@ function BillDialog({
           <Notice tone="ok">
             Fully paid{visit.paid_method ? ` · ${METHOD_LABEL[visit.paid_method] ?? visit.paid_method}` : ""}.
           </Notice>
+        )}
+        {!fullyPaid && !discountOpen && (
+          <button type="button" className="justify-self-start text-sm font-semibold text-gold-deep underline" onClick={() => setDiscountOpen(true)}>
+            {(visit.manual_discount ?? 0) > 0 ? "Change the discount" : "Give a discount"}
+          </button>
         )}
         <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-4">
           <Button
@@ -1941,6 +2382,7 @@ function Report({ orgId, venue }: { orgId: string; venue: DineVenue }) {
   if (!data) return <p className="text-mute">Loading…</p>;
   const good = data.orders.filter((o) => o.status !== "rejected");
   const sales = good.reduce((n, o) => n + o.total, 0);
+  const discounts = data.visits.reduce((n, v) => n + (v.discount ?? 0), 0);
   const best = new Map<string, number>();
   for (const o of good) for (const l of o.items) best.set(l.name, (best.get(l.name) ?? 0) + l.qty);
   const top = [...best.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
@@ -1955,7 +2397,7 @@ function Report({ orgId, venue }: { orgId: string; venue: DineVenue }) {
       </div>
       <div className="grid gap-3 sm:grid-cols-4">
         <Stat label="Table orders" value={good.length} />
-        <Stat label="Order value" value={money(sales, venue.currency)} />
+        <Stat label="Order value" value={money(sales - discounts, venue.currency)} sub={discounts > 0 ? `after ${money(discounts, venue.currency)} in discounts and points` : undefined} />
         <Stat label="Tables served" value={data.visits.length} />
         <Stat label="Average rating" value={avg} sub={`${rated.length} recent reviews`} />
       </div>

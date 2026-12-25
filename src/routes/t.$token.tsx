@@ -4,9 +4,10 @@
  * No sign-in. The table's secret token in the address is the only key, and the server checks every price.
  */
 import { createFileRoute } from "@tanstack/react-router";
-import { BellRing, Check, ChevronLeft, Copy, CreditCard, Landmark, Minus, Plus, Receipt, ShoppingBag, Star, Upload, UtensilsCrossed, Wallet, X } from "lucide-react";
+import { BellRing, Cake, Check, Gift, Sparkles, ChevronLeft, Copy, CreditCard, Landmark, Minus, Plus, Receipt, ShoppingBag, Star, Upload, UtensilsCrossed, Wallet, X } from "lucide-react";
 import { type CSSProperties, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type Lang, LANG_NAMES, LangContext, startLang, translate, useT } from "@/lib/dine-i18n";
+import { cardUrl, memberJoin, memberRedeem, memberView, type MemberCard, saveCard, savedCard } from "@/lib/api/dine";
 import { billSums, type GuestView, guestCall, guestCancelPayment, guestPay, guestView, money, type PayMethod, placeOrder, rateVisit, shrinkImage } from "@/lib/api/dine";
 
 export const Route = createFileRoute("/t/$token")({ component: GuestPage });
@@ -67,7 +68,7 @@ function GuestPage() {
       return {};
     }
   });
-  const [sheet, setSheet] = useState<"" | "cart" | "pay">("");
+  const [sheet, setSheet] = useState<"" | "cart" | "pay" | "join">("");
   const [toast, setToast] = useState("");
 
   const load = useCallback(async () => {
@@ -127,6 +128,28 @@ function GuestPage() {
       /* private mode */
     }
   }, [cart, token]);
+
+  // Rewards card kept on this phone (one per venue)
+  const [member, setMember] = useState<MemberCard | null>(null);
+  const vid = data?.venue.vid;
+  const rewardsOn = !!data?.venue.rewards;
+  const memberKey = `${data?.visit?.id ?? ""}:${data?.visit?.payment ?? ""}:${data?.visit?.total ?? 0}:${data?.visit?.points_used ?? 0}`;
+  const loadMember = useCallback(async () => {
+    const card = savedCard(vid);
+    if (!rewardsOn || !card || !vid) return setMember(null);
+    try {
+      const m = await memberView(token, card);
+      if (m?.missing) {
+        saveCard(vid, null);
+        setMember(null);
+      } else setMember(m);
+    } catch {
+      /* keep what we have */
+    }
+  }, [token, vid, rewardsOn]);
+  useEffect(() => {
+    void loadMember();
+  }, [loadMember, memberKey]);
 
   const flash = (msg: string) => {
     setToast(msg);
@@ -239,6 +262,7 @@ function GuestPage() {
               ))}
             </div>
           )}
+          <RewardsStrip data={data} member={member} onJoin={() => setSheet("join")} />
           {items.length === 0 && <p className="kd-mute kd-pad">{t("The menu is being updated. Please ask a waiter.")}</p>}
           {hasPhotos && !photos && (
             <p className="kd-datasaver">
@@ -298,7 +322,7 @@ function GuestPage() {
           ))}
         </section>
       ) : (
-        <TableView data={data} token={token} reload={load} flash={flash} openPay={() => setSheet("pay")} goMenu={() => setView("menu")} />
+        <TableView data={data} token={token} reload={load} flash={flash} openPay={() => setSheet("pay")} goMenu={() => setView("menu")} member={member} reloadMember={loadMember} onJoin={() => setSheet("join")} />
       )}
 
       <div className="kd-actions">
@@ -333,6 +357,17 @@ function GuestPage() {
             setView("table");
             flash(t("Order sent to the staff"));
             void load();
+          }}
+        />
+      )}
+      {sheet === "join" && (
+        <JoinSheet
+          data={data}
+          token={token}
+          onClose={() => setSheet("")}
+          onJoined={(card) => {
+            if (vid) saveCard(vid, card);
+            void loadMember();
           }}
         />
       )}
@@ -518,6 +553,9 @@ function TableView({
   flash,
   openPay,
   goMenu,
+  member,
+  reloadMember,
+  onJoin,
 }: {
   data: GuestView;
   token: string;
@@ -525,6 +563,9 @@ function TableView({
   flash: (m: string) => void;
   openPay: () => void;
   goMenu: () => void;
+  member: MemberCard | null;
+  reloadMember: () => Promise<void>;
+  onJoin: () => void;
 }) {
   const { visit, venue } = data;
   const t = useT();
@@ -602,6 +643,16 @@ function TableView({
           <span>{t("Bill so far")}</span>
           <strong>{money(visit.total, venue.currency)}</strong>
         </div>
+        {(visit.discount ?? 0) > 0 && (
+          <p className="kd-discount">
+            <span>
+              <Gift aria-hidden /> {(visit.points_used ?? 0) > 0 ? t("Rewards: {n} points used", { n: visit.points_used ?? 0 }) : t("Discount")}
+              {visit.discount_note ? ` · ${visit.discount_note}` : ""}
+            </span>
+            <b>−{money(visit.discount ?? 0, venue.currency)}</b>
+          </p>
+        )}
+        <UsePoints data={data} token={token} member={member} reload={reload} reloadMember={reloadMember} flash={flash} onJoin={onJoin} />
         <BillParts data={data} token={token} reload={reload} />
         {(() => {
           const sums = billSums(visit.total, visit.payments ?? []);
@@ -629,6 +680,11 @@ function TableView({
           );
         })()}
       </div>
+      {member && member.earned_here > 0 && (
+        <p className="kd-earned">
+          <Sparkles aria-hidden /> {t("You earned {n} points on this visit. You now have {total}.", { n: member.earned_here, total: member.points })}
+        </p>
+      )}
       {(visit.payment === "paid" || visit.payment === "receipt_uploaded" || (visit.payments ?? []).some((p) => p.status !== "requested")) && !visit.rated && <RateCard token={token} visitId={visit.id} reload={reload} flash={flash} />}
     </section>
   );
@@ -1006,6 +1062,220 @@ function RateCard({ token, visitId, reload, flash }: { token: string; visitId: s
         </>
       )}
     </div>
+  );
+}
+
+/** Offers running now, and the guest's rewards card (or an invitation to join). */
+function RewardsStrip({ data, member, onJoin }: { data: GuestView; member: MemberCard | null; onJoin: () => void }) {
+  const t = useT();
+  const { venue } = data;
+  const offers = [...(venue.offers ?? []), ...(member?.offers ?? []).filter((o) => o.members_only)];
+  const rw = venue.rewards;
+  if (!offers.length && !rw) return null;
+  return (
+    <div className="kd-rewards">
+      {member?.birthday && (
+        <div className="kd-bday">
+          <Cake aria-hidden />
+          <div>
+            <b>{member.name ? t("Happy birthday, {name}!", { name: member.name }) : t("Happy birthday!")}</b>
+            {member.birthday_treat && <span>{t("Your treat: {treat}. Show this to your waiter.", { treat: member.birthday_treat })}</span>}
+          </div>
+        </div>
+      )}
+      {offers.map((o) => (
+        <div key={o.id} className={`kd-offer${o.members_only ? " is-members" : ""}`}>
+          <Sparkles aria-hidden />
+          <div>
+            <b>{o.title}</b>
+            {(o.details || o.until) && (
+              <span>
+                {o.details}
+                {o.until ? `${o.details ? " · " : ""}${t("until {time}", { time: o.until })}` : ""}
+              </span>
+            )}
+          </div>
+          {o.members_only && <em>{t("Members")}</em>}
+        </div>
+      ))}
+      {rw && member && (
+        <div className="kd-card-strip">
+          <Gift aria-hidden />
+          <div>
+            <b>{member.visits > 0 ? (member.name ? t("Welcome back, {name}!", { name: member.name }) : t("Welcome back!")) : member.name ? t("Hi {name}, you're a member", { name: member.name }) : t("You're a member")}</b>
+            <span>
+              {t("{points} points", { points: member.points })} · {money(member.value, venue.currency)}
+              {member.visits > 0 ? ` · ${t("visit {n}", { n: member.visits + 1 })}` : ""}
+            </span>
+          </div>
+        </div>
+      )}
+      {rw && !member && (
+        <button type="button" className="kd-card-strip is-join" onClick={onJoin}>
+          <Gift aria-hidden />
+          <div>
+            <b>{t("Join rewards: {pct}% back on every visit", { pct: Math.round((rw.point_value / rw.earn_per) * 1000) / 10 })}</b>
+            <span>{t("Free. No app or password. Your card stays on this phone.")}</span>
+          </div>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function JoinSheet({ data, token, onClose, onJoined }: { data: GuestView; token: string; onClose: () => void; onJoined: (card: string) => void }) {
+  const t = useT();
+  const { venue } = data;
+  const rw = venue.rewards!;
+  const [name, setName] = useState(() => {
+    try {
+      return localStorage.getItem("kc-dine-name") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [phone, setPhone] = useState("");
+  const [ok, setOk] = useState(false);
+  const [month, setMonth] = useState("");
+  const [day, setDay] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [card, setCard] = useState<string | null>(null);
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  if (card) {
+    const link = cardUrl(venue.vid!, card);
+    return (
+      <Sheet title={t("You're in!")} onClose={onClose}>
+        <div className="kd-joined">
+          <Gift aria-hidden />
+          <p>{t("You'll earn points every time you pay here. Use them on any bill once you have {n}.", { n: rw.min_redeem })}</p>
+          <p className="kd-mute">{t("Your card is saved on this phone. Send it to yourself so you don't lose it if you change phones.")}</p>
+          <a className="kd-primary" href={`https://wa.me/?text=${encodeURIComponent(`${venue.name} rewards card: ${link}`)}`} target="_blank" rel="noreferrer">
+            {t("Send my card to my WhatsApp")}
+          </a>
+          <button type="button" className="kd-ghost-btn kd-wide" onClick={onClose}>
+            {t("Done")}
+          </button>
+        </div>
+      </Sheet>
+    );
+  }
+  return (
+    <Sheet title={t("Join {venue} rewards", { venue: venue.name })} onClose={onClose}>
+      <form
+        className="kd-cart"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setErr("");
+          try {
+            const tok = await memberJoin(token, { name: name.trim(), phone: phone.trim(), offers_ok: ok, birth_month: month ? Number(month) : null, birth_day: day ? Number(day) : null });
+            onJoined(tok);
+            setCard(tok);
+          } catch (e2) {
+            setErr(e2 instanceof Error ? t(e2.message) : t("That didn't go through. Please try again or wave to a waiter."));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <p className="kd-perk">
+          {t("Every {spend} you spend earns 1 point. Each point is worth {value} off a future bill.", { spend: money(rw.earn_per, venue.currency), value: money(rw.point_value, venue.currency) })}
+        </p>
+        <label className="kd-label">
+          {t("Your first name")} <span className="kd-mute">{t("(optional)")}</span>
+          <input className="kd-input" maxLength={60} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="kd-label">
+          {t("Phone number")} <span className="kd-mute">{t("(optional)")}</span>
+          <input className="kd-input" inputMode="tel" maxLength={20} autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+        </label>
+        {phone.trim() && (
+          <label className="kd-check">
+            <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
+            {t("Send me offers from {venue} on WhatsApp or SMS", { venue: venue.name })}
+          </label>
+        )}
+        <div className="kd-label">
+          {t("Birthday, for a treat")} <span className="kd-mute">{t("(optional)")}</span>
+          <div className="kd-row">
+            <select className="kd-input" value={month} onChange={(e) => setMonth(e.target.value)} aria-label={t("Month")}>
+              <option value="">{t("Month")}</option>
+              {MONTHS.map((m, i) => (
+                <option key={m} value={i + 1}>
+                  {m}
+                </option>
+              ))}
+            </select>
+            <select className="kd-input" value={day} onChange={(e) => setDay(e.target.value)} aria-label={t("Day")}>
+              <option value="">{t("Day")}</option>
+              {Array.from({ length: 31 }, (_, i) => (
+                <option key={i} value={i + 1}>
+                  {i + 1}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        {err && <p className="kd-err">{err}</p>}
+        <button type="submit" className="kd-primary" disabled={busy || (!!month !== !!day)}>
+          {busy ? t("Sending…") : t("Join for free")}
+        </button>
+        <p className="kd-mute kd-small">{t("No app or password. We never show your number to other guests.")}</p>
+      </form>
+    </Sheet>
+  );
+}
+
+/** "Use my 240 points (−₦2,400)" on the bill. */
+function UsePoints({ data, token, member, reload, reloadMember, flash, onJoin }: { data: GuestView; token: string; member: MemberCard | null; reload: () => Promise<void>; reloadMember: () => Promise<void>; flash: (m: string) => void; onJoin: () => void }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const { venue, visit } = data;
+  const rw = venue.rewards;
+  if (!rw || !visit || visit.payment === "paid") return null;
+  const left = billSums(visit.total, visit.payments ?? []).left;
+  if (left <= 0) return null;
+  if (!member) {
+    return (
+      <button type="button" className="kd-linkbtn kd-join-link" onClick={onJoin}>
+        <Gift aria-hidden /> {t("Join rewards and earn points on this bill")}
+      </button>
+    );
+  }
+  if (!member.linked_here) return <p className="kd-mute kd-small">{t("Another guest's rewards card is on this bill.")}</p>;
+  if (member.points < rw.min_redeem) {
+    if ((visit.points_used ?? 0) > 0) return null;
+    return <p className="kd-mute kd-small">{t("{points} points. You can use them from {n}.", { points: member.points, n: rw.min_redeem })}</p>;
+  }
+  const usable = Math.min(member.points, Math.floor(left / rw.point_value));
+  if (usable <= 0) return null;
+  return (
+    <button
+      type="button"
+      className="kd-usepoints"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          const card = savedCard(venue.vid);
+          if (!card) return;
+          const r = await memberRedeem(token, card, usable);
+          flash(t("{amount} taken off your bill", { amount: money(r.amount, venue.currency) }));
+          await reload();
+          await reloadMember();
+        } catch (e) {
+          flash(e instanceof Error ? t(e.message) : t("That didn't go through. Please try again or wave to a waiter."));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <Gift aria-hidden />
+      <span>{t("Use {n} points", { n: usable })}</span>
+      <b>−{money(usable * rw.point_value, venue.currency)}</b>
+    </button>
   );
 }
 
