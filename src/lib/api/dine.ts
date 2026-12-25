@@ -25,6 +25,7 @@ export type DineVenue = {
   accept_alert_min: number;
   serve_alert_min: number;
   station_key: string;
+  waiter_key: string;
   bank_changed_at?: string | null;
 };
 export type DineTable = { id: string; org_id: string; name: string; token: string; active: boolean; sort: number };
@@ -71,7 +72,7 @@ export type DineVisit = {
   closed_at: string | null;
 };
 export type CallKind = "waiter" | "pos" | "receipt" | "cash" | "chase";
-export type DineCall = { id: string; visit_id: string | null; table_id: string; kind: CallKind; done: boolean; created_at: string };
+export type DineCall = { id: string; visit_id: string | null; table_id: string; kind: CallKind; done: boolean; created_at: string; claimed_by?: string | null };
 
 const q = encodeURIComponent;
 const json = (method: string, body: unknown, prefer?: string): RequestInit => ({
@@ -267,3 +268,37 @@ export const stationView = (key: string, station: Station | "all") =>
   rest<StationView>(`rpc/kc_dine_station_view`, json("POST", { p_key: key, p_station: station }));
 export const stationMark = (key: string, order: string, station: Station, action: "start" | "ready" | "undo") =>
   rest(`rpc/kc_dine_station_mark`, json("POST", { p_key: key, p_order: order, p_station: station, p_action: action }));
+
+/* ───────── Waiters' phones (each waiter's own secret token, no password) ───────── */
+
+export function waiterUrl(key: string) {
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://kingcodes.promisevisuals.com";
+  return `${origin}/w/${key}`;
+}
+export type StaffWaiter = { id: string; name: string; tables: string[] | null; notify: Record<string, boolean>; active: boolean; last_seen: string | null; created_at: string };
+export const listWaiters = (orgId: string) =>
+  rest<StaffWaiter[]>(`kc_dine_waiters?org_id=eq.${q(orgId)}&active=eq.true&select=id,name,tables,notify,active,last_seen,created_at&order=created_at.asc`);
+export const removeWaiter = (id: string) => rest(`kc_dine_waiters?id=eq.${q(id)}`, json("PATCH", { active: false }));
+export async function resetWaiterKey(orgId: string) {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  const waiter_key = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
+  await rest(`kc_dine_venues?org_id=eq.${q(orgId)}`, json("PATCH", { waiter_key }));
+}
+
+export type WaiterView = {
+  venue: { name: string; currency: string; require_approval: boolean; serve_min: number; accept_min: number };
+  me: { id: string; name: string; tables: string[] | null; notify: { calls: boolean; ready: boolean; new: boolean }; has_push: boolean };
+  tables: { id: string; name: string; bill: number; payment: Payment | null; open: boolean }[];
+  calls: { id: string; table_id: string; kind: CallKind; created_at: string; claimed_by: string | null }[];
+  orders: { id: string; table_id: string; status: OrderStatus; note: string | null; created_at: string; ready: boolean; items: { name: string; qty: number; note: string | null }[] }[];
+};
+const r = (fn: string, body: unknown) => rest(`rpc/${fn}`, json("POST", body));
+export const waiterJoin = (key: string, name: string) => r("kc_dine_waiter_join", { p_key: key, p_name: name }) as Promise<string>;
+export const waiterView = (token: string) => r("kc_dine_waiter_view", { p_token: token }) as Promise<WaiterView>;
+export const waiterSave = (token: string, name: string, tables: string[] | null, notify: WaiterView["me"]["notify"]) =>
+  r("kc_dine_waiter_save", { p_token: token, p_name: name, p_tables: tables, p_notify: notify });
+export const waiterPushSub = (token: string, sub: PushSubscriptionJSON | null) => r("kc_dine_waiter_push_sub", { p_token: token, p_sub: sub });
+export const waiterTest = (token: string) => r("kc_dine_waiter_test", { p_token: token });
+export const waiterAct = (token: string, action: "claim" | "done" | "accept" | "reject" | "served", id: string) =>
+  r("kc_dine_waiter_act", { p_token: token, p_action: action, p_id: id });
+export const pushPublicKey = () => r("kc_dine_push_public_key", {}) as Promise<string | null>;

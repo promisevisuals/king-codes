@@ -6,7 +6,7 @@
  */
 import { createFileRoute, Link } from "@tanstack/react-router";
 import clsx from "clsx";
-import { AlarmClock, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
+import { AlarmClock, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
 import { toDataURL } from "qrcode";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -29,6 +29,7 @@ import {
   getVenue,
   listItems,
   listTables,
+  listWaiters,
   liveBoard,
   markLineFinished,
   markPaid,
@@ -36,13 +37,17 @@ import {
   openTable,
   type OrderStatus,
   recentReviews,
+  removeWaiter,
   resetStationKey,
+  resetWaiterKey,
   resetTableCode,
   saveItem,
   saveVenue,
   setOrderStatus,
   type Station,
   stationUrl,
+  type StaffWaiter,
+  waiterUrl,
   tableUrl,
   updateTable,
 } from "@/lib/api/dine";
@@ -136,7 +141,7 @@ function DinePage() {
             options={[
               { value: "live", label: "Live" },
               { value: "menu", label: "Menu" },
-              { value: "tables", label: "Tables & screens" },
+              { value: "tables", label: "Tables, staff & screens" },
               { value: "report", label: "Sales & reviews" },
               { value: "settings", label: "Settings" },
             ]}
@@ -147,6 +152,7 @@ function DinePage() {
             {tab === "tables" && (
               <div className="grid gap-5">
                 <TablesEditor orgId={orgId} venue={venue} />
+                <WaiterPhones orgId={orgId} venue={venue} onChanged={setVenue} />
                 <StationLinks orgId={orgId} venue={venue} onChanged={setVenue} />
               </div>
             )}
@@ -344,6 +350,7 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
                 <span className="flex-1">
                   <b>{tableName(c.table_id)}</b> {CALL_LABEL[c.kind]}
                   <span className="text-mute"> · {new Date(c.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+                  {c.claimed_by && <span className="ml-2 rounded-full bg-ok-soft px-2 py-0.5 text-xs font-semibold">{c.claimed_by} is on it</span>}
                 </span>
                 {c.visit_id && (
                   <Button size="sm" onClick={() => setOpenId(c.visit_id!)}>
@@ -493,6 +500,108 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
         />
       )}
     </div>
+  );
+}
+
+/** Waiters join from one link with their name, pick their tables and get alerts on their own phone. */
+function WaiterPhones({ orgId, venue, onChanged }: { orgId: string; venue: DineVenue; onChanged: (v: DineVenue) => void }) {
+  const [list, setList] = useState<StaffWaiter[] | null>(null);
+  const [tables, setTables] = useState<DineTable[]>([]);
+  const [qr, setQr] = useState("");
+  const url = waiterUrl(venue.waiter_key);
+  const load = useCallback(() => {
+    listWaiters(orgId).then(setList).catch(() => setList([]));
+    listTables(orgId).then(setTables).catch(() => setTables([]));
+  }, [orgId]);
+  useEffect(() => {
+    load();
+    const t = window.setInterval(load, 30000);
+    return () => window.clearInterval(t);
+  }, [load]);
+  useEffect(() => {
+    void toDataURL(url, { margin: 1, width: 360 }).then(setQr);
+  }, [url]);
+  const seenText = (iso: string | null) => {
+    if (!iso) return "Hasn't opened it yet";
+    const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+    return m < 3 ? "Online now" : m < 60 ? `Seen ${m} min ago` : m < 1440 ? `Seen ${Math.floor(m / 60)} h ago` : `Seen ${new Date(iso).toLocaleDateString()}`;
+  };
+  const tableNames = (ids: string[] | null) => (ids ? ids.map((id) => tables.find((t) => t.id === id)?.name).filter(Boolean).join(", ") || "No tables" : "All tables");
+  return (
+    <Panel
+      title="Waiters' phones"
+      description="Each waiter scans this code once and types their name. Their phone then buzzes when a table calls, wants to pay, or when food is ready, even when it's locked."
+      action={
+        <Button
+          size="sm"
+          variant="ghost"
+          title="Use this if the link was shared outside your staff. Waiters who already joined stay until you remove them."
+          onClick={async () => {
+            if (!window.confirm("Make a new waiter link? New waiters will need the new link. Waiters who already joined keep working.")) return;
+            try {
+              await resetWaiterKey(orgId);
+              const v = await getVenue(orgId);
+              if (v) onChanged(v);
+              toast.success("New waiter link made");
+            } catch (e) {
+              toast.error(errText(e));
+            }
+          }}
+        >
+          <RefreshCw className="size-4" /> New link
+        </Button>
+      }
+    >
+      <div className="grid gap-5 md:grid-cols-[220px_1fr]">
+        <div className="grid content-start justify-items-center gap-2 rounded-2xl border border-line p-4 text-center">
+          <Smartphone className="size-5 text-gold-deep" />
+          {qr && <img src={qr} alt="QR code for waiters to join" className="size-40 rounded-lg bg-white p-1" />}
+          <p className="text-xs text-mute">Waiters scan this with their phone camera</p>
+          <Button size="sm" onClick={() => void navigator.clipboard?.writeText(url).then(() => toast.success("Link copied. Send it to your waiters on WhatsApp."))}>
+            <Copy className="size-4" /> Copy link
+          </Button>
+        </div>
+        <div>
+          <h3 className="mb-2 flex items-center gap-2 font-semibold">
+            <Users className="size-4" /> Joined ({list?.length ?? 0})
+          </h3>
+          {list && list.length === 0 ? (
+            <p className="text-mute">No waiters yet. When they join, they appear here.</p>
+          ) : (
+            <ul className="divide-y divide-line rounded-xl border border-line">
+              {(list ?? []).map((w) => (
+                <li key={w.id} className="flex flex-wrap items-center gap-3 p-3">
+                  <div className="min-w-40 flex-1">
+                    <b>{w.name}</b>
+                    <p className="text-sm text-mute">
+                      {tableNames(w.tables)} · {seenText(w.last_seen)}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={async () => {
+                      if (!window.confirm(`Remove ${w.name}? Their phone stops getting alerts and can't see orders.`)) return;
+                      try {
+                        await removeWaiter(w.id);
+                        load();
+                      } catch (e) {
+                        toast.error(errText(e));
+                      }
+                    }}
+                  >
+                    <Trash2 className="size-4" /> Remove
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-3 text-sm text-mute">
+            Waiters can take calls, accept orders and mark them served. Only you can mark bills as paid and close tables. Remove anyone who leaves your staff.
+          </p>
+        </div>
+      </div>
+    </Panel>
   );
 }
 

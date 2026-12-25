@@ -482,3 +482,104 @@
 .kk-themes .is-on { border-color: var(--kk-ink); background: var(--kk-ink); color: var(--kk-card) !important; }
 @media (prefers-reduced-motion: reduce) { .kk-ticket.is-new { animation: none; box-shadow: 0 0 0 4px var(--kk-gold); } }
 @media (max-width: 560px) { .kk-counts { order: 3; width: 100%; } .kk-clock { display: none; } }
+
+/* ───────── Dine waiter phone (/w/<key>) ─────────
+   One hand, walking, glanced at in a dim lounge: dark, big tap targets, the most urgent thing first. */
+.kw-page {
+  --kw-bg: #17131f; --kw-card: #221d2c; --kw-sunk: #2d2639; --kw-ink: #f5f1e8; --kw-mute: #b1a9bf; --kw-line: #3a3248;
+  --kw-gold: #e2b955; --kw-ok: #3fbf86; --kw-late: #ff6b5e; --kw-warn: #f0b43c;
+  min-height: 100dvh; background: var(--kw-bg); color: var(--kw-ink); font-family: var(--font-sans); padding-bottom: 40px;
+}
+.kw-page button { font: inherit; cursor: pointer; }
+.kw-page button:focus-visible, .kw-page input:focus-visible, .kw-page select:focus-visible { outline: 3px solid var(--kw-gold); outline-offset: 2px; }
+.kw-center { display: grid; place-items: center; padding: 24px; }
+.kw-mute { color: var(--kw-mute); }
+.kw-small { font-size: .9rem; margin: 10px 2px 0; }
+
+.kw-join { width: min(100%, 24rem); display: grid; gap: 14px; text-align: center; }
+.kw-join-icon { width: 48px; height: 48px; margin: 0 auto; color: var(--kw-gold); }
+.kw-join h1 { margin: 0; font-family: var(--font-display); font-size: 2rem; }
+.kw-join p { margin: 0; color: var(--kw-mute); line-height: 1.45; }
+.kw-join label { display: grid; gap: 6px; text-align: left; font-weight: 700; }
+.kw-join input, .kw-field input:not([type]), .kw-field select { font: inherit; font-size: 1.1rem; padding: 14px; border-radius: 14px; border: 1px solid var(--kw-line); background: var(--kw-sunk); color: var(--kw-ink); }
+.kw-join small { color: var(--kw-mute); }
+.kw-err { color: var(--kw-late) !important; font-weight: 700; }
+
+.kw-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 14px; min-height: 50px; padding: 0 18px; font-weight: 800 !important; font-size: 1.05rem !important; background: var(--kw-gold); color: #17131f; }
+.kw-primary.is-ok { background: var(--kw-ok); }
+.kw-primary:disabled, .kw-ghost:disabled { opacity: .55; }
+.kw-ghost { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--kw-line); border-radius: 14px; min-height: 46px; padding: 0 14px; font-weight: 700; background: transparent; color: var(--kw-ink); }
+.kw-primary svg, .kw-ghost svg { width: 20px; height: 20px; }
+.kw-link { border: 0; background: none; color: var(--kw-mute); text-decoration: underline; padding: 8px; }
+.kw-icon { border: 0; background: var(--kw-sunk); color: var(--kw-ink); width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; }
+.kw-icon svg { width: 22px; height: 22px; }
+
+.kw-bar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: var(--kw-bg); border-bottom: 1px solid var(--kw-line); }
+.kw-bar > div { flex: 1; min-width: 0; }
+.kw-bar strong { display: block; font-family: var(--font-display); font-size: 1.3rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kw-bar span { color: var(--kw-mute); font-size: .92rem; }
+.kw-pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 6px 10px; background: var(--kw-sunk); color: var(--kw-mute) !important; font-size: .85rem !important; font-weight: 700; white-space: nowrap; }
+.kw-pill svg { width: 16px; height: 16px; }
+.kw-pill.is-on { color: var(--kw-ok) !important; }
+
+.kw-offline { margin: 12px 16px 0; padding: 10px 14px; border-radius: 12px; background: var(--kw-late); color: #fff; font-weight: 700; }
+.kw-alertbox { margin: 14px 16px 0; display: flex; gap: 12px; padding: 16px; border-radius: 18px; background: var(--kw-sunk); border: 2px solid var(--kw-gold); }
+.kw-alertbox > svg { flex: none; width: 30px; height: 30px; color: var(--kw-gold); }
+.kw-alertbox b { display: block; font-size: 1.1rem; }
+.kw-alertbox p { margin: 4px 0 12px; color: var(--kw-mute); line-height: 1.4; }
+.kw-alertbox .kw-primary { width: 100%; }
+.kw-note { margin: 10px 16px 0; color: var(--kw-ok); font-weight: 700; }
+
+.kw-empty { display: grid; justify-items: center; gap: 8px; padding: 12vh 20px 6vh; color: var(--kw-mute); font-size: 1.15rem; }
+.kw-empty svg { width: 52px; height: 52px; color: var(--kw-ok); }
+
+.kw-section { padding: 18px 16px 0; display: grid; gap: 10px; }
+.kw-section h2 { margin: 0; font-size: .95rem; font-weight: 800; color: var(--kw-mute); }
+.kw-card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px; border-radius: 18px; background: var(--kw-card); }
+.kw-grow { flex: 1; min-width: 12rem; line-height: 1.35; font-size: 1.08rem; }
+.kw-grow > b { font-size: 1.2rem; }
+.kw-meta { display: block; color: var(--kw-mute); font-size: .9rem; margin-top: 2px; }
+.kw-actions { display: flex; gap: 8px; margin-left: auto; }
+.kw-actions.is-col { flex-direction: column; }
+.kw-call { border-left: 6px solid var(--kw-warn); }
+.kw-call.is-chase { border-left-color: var(--kw-late); }
+.kw-call.is-pos, .kw-call.is-cash, .kw-call.is-receipt { border-left-color: var(--kw-gold); }
+.kw-call.is-taken { opacity: .7; }
+.kw-call-icon { width: 28px; height: 28px; color: var(--kw-warn); flex: none; }
+.kw-call.is-chase .kw-call-icon { color: var(--kw-late); }
+.kw-ready { border-left: 6px solid var(--kw-ok); }
+.kw-new { border-left: 6px solid var(--kw-gold); }
+.kw-new.is-late { border-left-color: var(--kw-late); }
+.kw-items { margin: 6px 0 0; padding: 0; list-style: none; font-size: 1rem; }
+.kw-items em { color: var(--kw-warn); font-style: normal; font-weight: 700; }
+.kw-onote { margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--kw-sunk); font-size: .95rem; }
+
+.kw-cooking { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.kw-cooking li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--kw-card); }
+.kw-cooking svg { width: 18px; height: 18px; color: var(--kw-mute); }
+.kw-cooking span { color: var(--kw-mute); }
+.kw-mins { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kw-cooking .is-late .kw-mins { color: var(--kw-late); }
+
+.kw-tables { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: 8px; }
+.kw-tables li { padding: 10px 12px; border-radius: 14px; background: var(--kw-sunk); color: var(--kw-mute); display: grid; gap: 2px; }
+.kw-tables li b { color: var(--kw-ink); }
+.kw-tables .is-open { background: var(--kw-card); color: var(--kw-ink); box-shadow: inset 0 0 0 1px var(--kw-line); }
+.kw-tables .is-paid { background: #163527; color: var(--kw-ink); }
+.kw-tables small { color: var(--kw-gold); font-weight: 700; }
+
+.kw-modal { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.6); display: flex; align-items: flex-end; justify-content: center; }
+.kw-sheet { width: min(100%, 30rem); max-height: 92dvh; overflow: auto; background: var(--kw-card); color: var(--kw-ink); border-radius: 22px 22px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); display: grid; gap: 14px; }
+.kw-sheet header { display: flex; align-items: center; justify-content: space-between; }
+.kw-sheet h2 { margin: 0; font-family: var(--font-display); font-size: 1.5rem; }
+.kw-field { display: grid; gap: 8px; border: 0; padding: 0; margin: 0; font-weight: 700; }
+.kw-field legend { font-weight: 700; margin-bottom: 8px; }
+.kw-check { display: flex; align-items: center; gap: 10px; font-weight: 500; min-height: 36px; }
+.kw-check input { width: 22px; height: 22px; accent-color: var(--kw-gold); }
+.kw-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.kw-chips button { border: 1px solid var(--kw-line); background: var(--kw-sunk); color: var(--kw-ink); border-radius: 999px; padding: 8px 14px; font-weight: 700; }
+.kw-chips .is-on { background: var(--kw-gold); color: #17131f; border-color: var(--kw-gold); }
+.kw-row { display: flex; gap: 8px; }
+.kw-row select { flex: 1; }
+.kw-field input[type="range"] { accent-color: var(--kw-gold); }
+.kw-field small { font-weight: 400; }

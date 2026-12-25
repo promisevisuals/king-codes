@@ -1,5 +1,5 @@
 /* King Codes service worker: app shell offline, network first for pages, cache first for built assets. */
-const CACHE_NAME = "king-codes-shell-v3";
+const CACHE_NAME = "king-codes-shell-v4";
 const APP_SHELL = ["/app", "/", "/favicon.svg", "/icon-192.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
@@ -26,7 +26,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
   // Never cache redirects or private pages: they must always hit the network.
-  if (/^\/(r|s|b|p|checkin|kiosk)\//.test(url.pathname)) return;
+  if (/^\/(r|s|b|p|t|k|w|checkin|kiosk)\//.test(url.pathname)) return;
 
   if (request.mode === "navigate") {
     event.respondWith(
@@ -58,4 +58,45 @@ self.addEventListener("fetch", (event) => {
       ),
     );
   }
+});
+
+/* ───────── Waiter alerts (King Codes Dine) ─────────
+   The server sends a push; we show it with a strong vibration, even when the phone is locked. */
+self.addEventListener("push", (event) => {
+  let d = {};
+  try {
+    d = event.data ? event.data.json() : {};
+  } catch {
+    d = { title: "King Codes", body: event.data ? event.data.text() : "" };
+  }
+  event.waitUntil(
+    (async () => {
+      await self.registration.showNotification(d.title || "King Codes", {
+        body: d.body || "",
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        tag: d.tag || "kc-dine",
+        renotify: true,
+        vibrate: d.vibrate || [300, 120, 300],
+        requireInteraction: !!d.urgent,
+        data: { url: d.url || "/" },
+      });
+      // If the waiter page is open, tell it to refresh straight away.
+      const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      open.forEach((c) => c.postMessage({ type: "kc-dine-push" }));
+    })(),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin);
+  event.waitUntil(
+    (async () => {
+      const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const same = open.find((c) => new URL(c.url).pathname === target.pathname);
+      if (same) return same.focus();
+      return self.clients.openWindow(target.href);
+    })(),
+  );
 });
