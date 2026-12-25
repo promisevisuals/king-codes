@@ -625,3 +625,8 @@
 .kd-left { margin: 4px 0 10px; display: flex; justify-content: space-between; font-size: 16px; }
 .kd-center-text { text-align: center; margin: 10px 0 0; font-size: 14px; }
 .kw-amt { color: var(--kw-gold); white-space: nowrap; }
+.kd-left-badge { margin-left: 8px; font-style: normal; font-size: 12px; font-weight: 700; color: #a23b12; background: #fdeadf; border-radius: 999px; padding: 2px 8px; vertical-align: 1px; }
+.kd-stepper button:disabled { opacity: .4; }
+.kk-low { margin: 12px 18px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 12px; background: var(--kk-sunk); border-left: 6px solid var(--kk-warn); font-size: 1rem; }
+.kk-low b { color: var(--kk-warn); }
+.kk-low span { border-radius: 999px; background: var(--kk-card); padding: 3px 10px; font-weight: 700; }

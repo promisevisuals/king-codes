@@ -6,7 +6,7 @@
  */
 import { createFileRoute, Link } from "@tanstack/react-router";
 import clsx from "clsx";
-import { AlarmClock, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
+import { AlarmClock, ClipboardList, History, PackagePlus, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
 import { toDataURL } from "qrcode";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -50,6 +50,9 @@ import {
   saveItem,
   saveVenue,
   setOrderStatus,
+  type StockMove,
+  stockMoves,
+  stockSet,
   type Station,
   stationUrl,
   type StaffWaiter,
@@ -62,7 +65,7 @@ import { type BoardTheme, type DevicePrefs, loadPrefs, playSound, savePrefs, SOU
 
 export const Route = createFileRoute("/app/dine")({ component: DinePage });
 
-type Tab = "live" | "menu" | "tables" | "settings" | "report";
+type Tab = "live" | "menu" | "stock" | "tables" | "settings" | "report";
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Please try again.");
 
 function DinePage() {
@@ -147,6 +150,7 @@ function DinePage() {
             options={[
               { value: "live", label: "Live" },
               { value: "menu", label: "Menu" },
+              { value: "stock", label: "Stock" },
               { value: "tables", label: "Tables, staff & screens" },
               { value: "report", label: "Sales & reviews" },
               { value: "settings", label: "Settings" },
@@ -155,6 +159,7 @@ function DinePage() {
           <div className="mt-5">
             {tab === "live" && <LiveBoard orgId={orgId} venue={venue} />}
             {tab === "menu" && <MenuEditor orgId={orgId} venue={venue} />}
+            {tab === "stock" && <StockPage orgId={orgId} venue={venue} />}
             {tab === "tables" && (
               <div className="grid gap-5">
                 <TablesEditor orgId={orgId} venue={venue} />
@@ -221,6 +226,7 @@ const PAY_LABEL: Record<DineVisit["payment"], string> = { unpaid: "Not paid", po
 function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
   const [tables, setTables] = useState<DineTable[]>([]);
   const [stationOf, setStationOf] = useState<Record<string, Station>>({});
+  const [lowItems, setLowItems] = useState<DineItem[]>([]);
   const [board, setBoard] = useState<{ visits: DineVisit[]; orders: DineOrder[]; calls: DineCall[] } | null>(null);
   const [prefs, setPrefsState] = useState<DevicePrefs>(loadPrefs);
   const prefsRef = useRef(prefs);
@@ -254,12 +260,21 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
 
   useEffect(() => {
     listTables(orgId).then(setTables).catch(() => setTables([]));
-    listItems(orgId)
-      .then((items) => setStationOf(Object.fromEntries(items.map((i) => [i.id, i.station ?? "kitchen"]))))
-      .catch(() => setStationOf({}));
+    const loadItems = () =>
+      listItems(orgId)
+        .then((items) => {
+          setStationOf(Object.fromEntries(items.map((i) => [i.id, i.station ?? "kitchen"])));
+          setLowItems(items.filter((i) => i.stock != null && i.stock <= (i.low_stock_at ?? 5)).sort((a, b) => (a.stock ?? 0) - (b.stock ?? 0)));
+        })
+        .catch(() => setStationOf({}));
+    void loadItems();
+    const it = window.setInterval(() => void loadItems(), 30000);
     void refresh();
     const t = window.setInterval(() => void refresh(), 5000);
-    return () => window.clearInterval(t);
+    return () => {
+      window.clearInterval(t);
+      window.clearInterval(it);
+    };
   }, [orgId, refresh]);
 
   // Timers on each order tick every 15 s. Late orders replay a reminder sound once a minute.
@@ -333,6 +348,16 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
       {venue.bank_changed_at && Date.now() - new Date(venue.bank_changed_at).getTime() < 7 * 86400000 && (
         <Notice tone="warn">
           The bank details guests pay into were changed on {new Date(venue.bank_changed_at).toLocaleString()}. If you didn't do this, check Settings now.
+        </Notice>
+      )}
+      {lowItems.length > 0 && (
+        <Notice tone="warn">
+          <b>Running low:</b>{" "}
+          {lowItems
+            .slice(0, 8)
+            .map((i) => `${i.name} (${i.stock === 0 ? "sold out" : `${i.stock} left`})`)
+            .join(", ")}
+          {lowItems.length > 8 ? ` and ${lowItems.length - 8} more` : ""}. Restock in the Stock tab.
         </Notice>
       )}
       {readyCount > 0 && (
@@ -763,6 +788,349 @@ function DeviceDialog({ prefs, onChange, onClose }: { prefs: DevicePrefs; onChan
   );
 }
 
+/* ───────── Stock ───────── */
+
+const REASON_LABEL: Record<StockMove["reason"], string> = {
+  start: "Started counting",
+  order: "Ordered",
+  rejected: "Order rejected, put back",
+  finished: "Ran out early",
+  restock: "Delivery",
+  count: "Shelf count",
+  adjust: "Corrected",
+  stop: "Stopped counting",
+};
+
+function StockPage({ orgId, venue }: { orgId: string; venue: DineVenue }) {
+  const [items, setItems] = useState<DineItem[] | null>(null);
+  const [moves, setMoves] = useState<StockMove[]>([]);
+  const [dialog, setDialog] = useState<null | { kind: "add" | "start" | "history"; item: DineItem } | { kind: "count" }>(null);
+  const weekAgo = useMemo(() => new Date(Date.now() - 7 * 86400000).toISOString(), []);
+  const load = useCallback(() => {
+    listItems(orgId).then(setItems).catch(() => setItems([]));
+    stockMoves(orgId, weekAgo).then(setMoves).catch(() => setMoves([]));
+  }, [orgId, weekAgo]);
+  useEffect(() => {
+    load();
+    const t = window.setInterval(load, 30000);
+    return () => window.clearInterval(t);
+  }, [load]);
+  if (!items) return <p className="text-mute">Loading stock…</p>;
+
+  const tracked = items.filter((i) => i.stock != null);
+  const untracked = items.filter((i) => i.stock == null);
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+  const soldToday = (id: string) =>
+    moves.filter((m) => m.item_id === id && new Date(m.created_at) >= startOfDay).reduce((n, m) => n + (m.reason === "order" ? -m.change : m.reason === "rejected" ? -m.change : 0), 0);
+  // Missing = shelf counts that found less than the system expected, over the last 7 days.
+  const missing = tracked
+    .map((i) => {
+      const qty = -moves.filter((m) => m.item_id === i.id && m.reason === "count" && m.change < 0).reduce((n, m) => n + m.change, 0);
+      return { item: i, qty, value: qty * i.price };
+    })
+    .filter((x) => x.qty > 0)
+    .sort((a, b) => b.value - a.value);
+  const missingValue = missing.reduce((n, x) => n + x.value, 0);
+  const low = tracked.filter((i) => i.stock! > 0 && i.stock! <= (i.low_stock_at ?? 5)).length;
+  const out = tracked.filter((i) => i.stock === 0).length;
+
+  return (
+    <div className="grid gap-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Items counted" value={String(tracked.length)} />
+        <Stat label="Running low" value={String(low)} />
+        <Stat label="Sold out" value={String(out)} />
+        <Stat label="Missing in counts (7 days)" value={money(missingValue, venue.currency)} tone={missingValue > 0 ? "danger" : undefined} />
+      </div>
+
+      <Panel
+        title="Stock"
+        description="Each order takes from the count automatically. When a delivery arrives, add it. At closing, do a shelf count to see if anything is missing."
+        action={
+          tracked.length > 0 ? (
+            <Button variant="primary" onClick={() => setDialog({ kind: "count" })}>
+              <ClipboardList className="size-4" /> Do a shelf count
+            </Button>
+          ) : null
+        }
+      >
+        {tracked.length === 0 ? (
+          <p className="text-mute">No items are being counted yet. Choose items below to start, for example your drinks.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left">
+              <thead className="text-sm text-mute">
+                <tr className="border-b border-line">
+                  <th className="py-2 pr-3 font-semibold">Item</th>
+                  <th className="py-2 pr-3 font-semibold">In stock</th>
+                  <th className="py-2 pr-3 font-semibold">Sold today</th>
+                  <th className="py-2 pr-3 font-semibold">Warn at</th>
+                  <th className="py-2 font-semibold">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {tracked
+                  .slice()
+                  .sort((a, b) => (a.stock ?? 0) - (a.low_stock_at ?? 5) - ((b.stock ?? 0) - (b.low_stock_at ?? 5)))
+                  .map((i) => (
+                    <tr key={i.id} className="border-b border-line last:border-0">
+                      <td className="py-3 pr-3">
+                        <b>{i.name}</b>
+                        <span className="block text-xs text-mute">{i.category}</span>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <span
+                          className={clsx(
+                            "rounded-full px-3 py-1 font-display text-lg font-semibold",
+                            i.stock === 0 ? "bg-danger-soft text-danger" : i.stock! <= (i.low_stock_at ?? 5) ? "bg-warn-soft" : "bg-ok-soft",
+                          )}
+                        >
+                          {i.stock === 0 ? "Sold out" : i.stock}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3">{soldToday(i.id)}</td>
+                      <td className="py-3 pr-3 text-mute">{i.low_stock_at ?? 5}</td>
+                      <td className="py-3">
+                        <div className="flex flex-wrap justify-end gap-1">
+                          <Button size="sm" onClick={() => setDialog({ kind: "add", item: i })}>
+                            <PackagePlus className="size-4" /> Delivery
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setDialog({ kind: "history", item: i })} aria-label={`History for ${i.name}`}>
+                            <History className="size-4" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
+
+      {missing.length > 0 && (
+        <Panel title="Missing in shelf counts (last 7 days)" description="Shelf counts that found less than what orders say should be there. Check for unrecorded drinks, breakages or theft.">
+          <ul className="divide-y divide-line">
+            {missing.map((x) => (
+              <li key={x.item.id} className="flex justify-between gap-3 py-2">
+                <span>
+                  <b>{x.qty}</b> × {x.item.name}
+                </span>
+                <b className="text-danger">{money(x.value, venue.currency)}</b>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      {untracked.length > 0 && (
+        <Panel title="Not counted" description="Food made fresh usually isn't counted. Bottles, cans and packs usually are.">
+          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {untracked.map((i) => (
+              <li key={i.id} className="flex items-center justify-between gap-2 rounded-xl border border-line p-3">
+                <span>
+                  <b className="block">{i.name}</b>
+                  <span className="text-xs text-mute">{i.category}</span>
+                </span>
+                <Button size="sm" onClick={() => setDialog({ kind: "start", item: i })}>
+                  Start counting
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      {dialog?.kind === "add" || dialog?.kind === "start" ? (
+        <StockNumberDialog
+          item={dialog.item}
+          mode={dialog.kind}
+          onClose={() => setDialog(null)}
+          onDone={() => {
+            setDialog(null);
+            load();
+          }}
+        />
+      ) : null}
+      {dialog?.kind === "history" && <StockHistory orgId={orgId} item={dialog.item} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "count" && (
+        <ShelfCount
+          items={tracked}
+          currency={venue.currency}
+          onClose={() => setDialog(null)}
+          onDone={() => {
+            setDialog(null);
+            load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function StockNumberDialog({ item, mode, onClose, onDone }: { item: DineItem; mode: "add" | "start"; onClose: () => void; onDone: () => void }) {
+  const [qty, setQty] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const n = Math.round(Number(qty) || 0);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (mode === "add" && n <= 0) return toast.error("Enter how many arrived.");
+    setBusy(true);
+    try {
+      await stockSet(item.id, mode === "add" ? "add" : "set", n, note.trim() || undefined);
+      toast.success(mode === "add" ? `Added ${n} ${item.name}` : `Now counting ${item.name}`);
+      onDone();
+    } catch (err) {
+      toast.error(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onClose={onClose} title={mode === "add" ? `Delivery: ${item.name}` : `Start counting ${item.name}`}>
+      <form onSubmit={submit} className="grid gap-4">
+        <Field label={mode === "add" ? "How many arrived?" : "How many do you have right now?"} hint={mode === "add" ? `In stock now: ${item.stock}. After: ${(item.stock ?? 0) + n}.` : undefined}>
+          <Input inputMode="numeric" autoFocus value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, ""))} placeholder="e.g. 24" />
+        </Field>
+        <Field label="Note" optional>
+          <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={mode === "add" ? "e.g. 2 crates from the supplier" : ""} />
+        </Field>
+        <Button type="submit" variant="primary" busy={busy}>
+          {mode === "add" ? "Add to stock" : "Start counting"}
+        </Button>
+      </form>
+    </Dialog>
+  );
+}
+
+function StockHistory({ orgId, item, onClose }: { orgId: string; item: DineItem; onClose: () => void }) {
+  const [moves, setMoves] = useState<StockMove[] | null>(null);
+  useEffect(() => {
+    stockMoves(orgId, new Date(Date.now() - 30 * 86400000).toISOString(), item.id).then(setMoves).catch(() => setMoves([]));
+  }, [orgId, item.id]);
+  return (
+    <Dialog open onClose={onClose} title={`${item.name} · last 30 days`}>
+      {!moves ? (
+        <p className="text-mute">Loading…</p>
+      ) : moves.length === 0 ? (
+        <p className="text-mute">Nothing recorded yet.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {moves.map((m) => (
+            <li key={m.id} className="flex items-start justify-between gap-3 py-2">
+              <span>
+                <b className="block">{REASON_LABEL[m.reason]}</b>
+                <span className="text-xs text-mute">
+                  {new Date(m.created_at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+                  {m.note ? ` · ${m.note}` : ""}
+                </span>
+              </span>
+              <span className="text-right">
+                <b className={clsx(m.change > 0 ? "text-ok" : m.change < 0 ? (m.reason === "count" || m.reason === "finished" ? "text-danger" : "") : "text-mute")}>
+                  {m.change > 0 ? `+${m.change}` : m.change}
+                </b>
+                <span className="block text-xs text-mute">{m.after == null ? "" : `→ ${m.after}`}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Dialog>
+  );
+}
+
+/** End-of-night count: type what's actually on the shelf, see what's missing before saving. */
+function ShelfCount({ items, currency, onClose, onDone }: { items: DineItem[]; currency: string; onClose: () => void; onDone: () => void }) {
+  const [counted, setCounted] = useState<Record<string, string>>({});
+  const [review, setReview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const rows = items
+    .filter((i) => counted[i.id] !== undefined && counted[i.id] !== "")
+    .map((i) => {
+      const c = Math.round(Number(counted[i.id]) || 0);
+      return { item: i, counted: c, diff: c - (i.stock ?? 0) };
+    });
+  const missingValue = rows.filter((r) => r.diff < 0).reduce((n, r) => n - r.diff * r.item.price, 0);
+  const save = async () => {
+    setBusy(true);
+    try {
+      for (const r of rows) if (r.diff !== 0) await stockSet(r.item.id, "count", r.counted, "Shelf count");
+      toast.success(rows.some((r) => r.diff !== 0) ? "Count saved" : "Count saved. Everything matched.");
+      onDone();
+    } catch (err) {
+      toast.error(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onClose={onClose} title={review ? "Check before saving" : "Shelf count"} wide>
+      {!review ? (
+        <div className="grid gap-4">
+          <p className="text-sm text-mute">Count what is actually there and type it. Leave an item empty to skip it.</p>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {items.map((i) => (
+              <li key={i.id} className="flex items-center justify-between gap-3 rounded-xl border border-line p-3">
+                <span>
+                  <b className="block">{i.name}</b>
+                  <span className="text-xs text-mute">System says {i.stock}</span>
+                </span>
+                <Input
+                  inputMode="numeric"
+                  aria-label={`Counted ${i.name}`}
+                  className="w-24 text-center"
+                  value={counted[i.id] ?? ""}
+                  onChange={(e) => setCounted((c) => ({ ...c, [i.id]: e.target.value.replace(/\D/g, "") }))}
+                />
+              </li>
+            ))}
+          </ul>
+          <Button variant="primary" disabled={rows.length === 0} onClick={() => setReview(true)}>
+            Check {rows.length} item{rows.length === 1 ? "" : "s"}
+          </Button>
+        </div>
+      ) : (
+        <div className="grid gap-4">
+          <ul className="divide-y divide-line">
+            {rows.map((r) => (
+              <li key={r.item.id} className="flex items-center justify-between gap-3 py-2">
+                <span>
+                  <b>{r.item.name}</b>
+                  <span className="block text-xs text-mute">
+                    System {r.item.stock} · counted {r.counted}
+                  </span>
+                </span>
+                <b className={clsx(r.diff < 0 ? "text-danger" : r.diff > 0 ? "text-ok" : "text-mute")}>
+                  {r.diff === 0 ? "Matches" : r.diff < 0 ? `${-r.diff} missing` : `${r.diff} extra`}
+                </b>
+              </li>
+            ))}
+          </ul>
+          {missingValue > 0 ? (
+            <Notice tone="warn">
+              Missing stock is worth <b>{money(missingValue, currency)}</b> at menu prices.
+            </Notice>
+          ) : (
+            <Notice tone="ok">Nothing missing.</Notice>
+          )}
+          <div className="flex justify-between gap-2">
+            <Button variant="ghost" onClick={() => setReview(false)}>
+              Back
+            </Button>
+            <Button variant="primary" busy={busy} onClick={() => void save()}>
+              Save count
+            </Button>
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
 const METHOD_LABEL: Record<string, string> = { pos: "Card (POS)", cash: "Cash", transfer: "Transfer", split: "Split" };
 
 function BillDialog({
@@ -1012,11 +1380,20 @@ function MenuEditor({ orgId, venue }: { orgId: string; venue: DineVenue }) {
                       {i.station === "bar" ? <Wine className="size-3.5" /> : <ChefHat className="size-3.5" />}
                       {i.station === "bar" ? "Bar" : "Kitchen"}
                     </button>
+                    {i.stock != null && (
+                      <span className={clsx("rounded-full px-2.5 py-1 text-xs font-semibold", i.stock === 0 ? "bg-danger-soft text-danger" : i.stock <= (i.low_stock_at ?? 5) ? "bg-warn-soft" : "bg-sunk")}>
+                        {i.stock === 0 ? "Sold out" : `${i.stock} in stock`}
+                      </span>
+                    )}
                     <label className="flex items-center gap-2 text-sm">
                       <input
                         type="checkbox"
                         checked={i.available}
                         onChange={async (e) => {
+                          if (e.target.checked && i.stock === 0) {
+                            toast.error(`${i.name} has 0 in stock. Add the delivery in the Stock tab and it comes back on by itself.`);
+                            return;
+                          }
                           try {
                             await saveItem({ id: i.id, org_id: orgId, name: i.name, price: i.price, available: e.target.checked });
                             void load();
@@ -1061,6 +1438,9 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
     price: item.price != null ? String(item.price) : "",
     photo_url: item.photo_url || "",
     available: item.available ?? true,
+    track: item.stock != null,
+    stock: item.stock != null ? String(item.stock) : "",
+    low: String(item.low_stock_at ?? 5),
     station: (item.station ?? (/(drink|cocktail|beer|wine|spirit|soft|juice|water|whisk|shot|mocktail|smoothie|coffee|tea)/i.test(item.category || "") ? "bar" : "kitchen")) as Station,
   });
   const [busy, setBusy] = useState(false);
@@ -1070,7 +1450,8 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
     if (!f.name.trim() || !Number.isFinite(price)) return toast.error("Add a name and a price.");
     setBusy(true);
     try {
-      await saveItem({
+      const low = Math.max(0, Math.round(Number(f.low) || 0));
+      const id = await saveItem({
         id: item.id,
         org_id: orgId,
         category: f.category.trim() || "Menu",
@@ -1080,7 +1461,12 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
         photo_url: f.photo_url.trim() || null,
         available: f.available,
         station: f.station,
+        low_stock_at: low,
       });
+      // Stock changes go through the server so every change is recorded in the history.
+      const want = f.track ? Math.max(0, Math.round(Number(f.stock) || 0)) : null;
+      if (id && f.track && (item.stock == null || want !== item.stock)) await stockSet(id, "set", want!, item.stock == null ? "Started counting" : "Changed on the menu");
+      if (id && !f.track && item.stock != null) await stockSet(id, "stop");
       onSaved();
     } catch (err) {
       toast.error(errText(err));
@@ -1122,6 +1508,22 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
           />
         </Field>
         <Toggle checked={f.available} onChange={(v) => setF({ ...f, available: v })} label="Available to order" />
+        <Toggle
+          checked={f.track}
+          onChange={(v) => setF({ ...f, track: v })}
+          label="Count stock"
+          description="Each order takes from the count. At 0 it shows as sold out by itself, and guests see “Only 3 left” when it's low."
+        />
+        {f.track && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="In stock now">
+              <Input inputMode="numeric" value={f.stock} onChange={(e) => setF({ ...f, stock: e.target.value.replace(/\D/g, "") })} placeholder="e.g. 24" />
+            </Field>
+            <Field label="Warn me at" hint="Shows “Running low”">
+              <Input inputMode="numeric" value={f.low} onChange={(e) => setF({ ...f, low: e.target.value.replace(/\D/g, "") })} />
+            </Field>
+          </div>
+        )}
         <div className="flex justify-between gap-2">
           {item.id ? (
             <Button

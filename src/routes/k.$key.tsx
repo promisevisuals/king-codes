@@ -226,6 +226,16 @@ function StationPage() {
         </p>
       )}
 
+      {(data?.low ?? []).length > 0 && (
+        <p className="kk-low" role="status">
+          <b>Running low:</b>
+          {data!.low!.map((x) => (
+            <span key={x.name}>
+              {x.name} · {x.stock === 0 ? "sold out" : `${x.stock} left`}
+            </span>
+          ))}
+        </p>
+      )}
       {making.length === 0 ? (
         <div className="kk-empty">
           <Check aria-hidden />

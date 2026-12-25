@@ -40,6 +40,9 @@ export type DineItem = {
   available: boolean;
   sort: number;
   station: Station;
+  stock?: number | null;
+  low_stock_at?: number;
+  sold_out_auto?: boolean;
 };
 export type Station = "kitchen" | "bar";
 export type OrderLine = { id: string; name: string; price: number; qty: number; note?: string | null; unavailable?: boolean };
@@ -115,9 +118,14 @@ export const updateTable = (id: string, patch: Partial<Pick<DineTable, "name" | 
 export const deleteTable = (id: string) => rest(`kc_dine_tables?id=eq.${q(id)}`, { method: "DELETE" });
 
 export const listItems = (orgId: string) => rest<DineItem[]>(`kc_dine_items?org_id=eq.${q(orgId)}&select=*&order=sort.asc,category.asc,name.asc`);
-export async function saveItem(item: Partial<DineItem> & { org_id: string; name: string; price: number }) {
-  if (item.id) await rest(`kc_dine_items?id=eq.${q(item.id)}`, json("PATCH", item));
-  else await rest(`kc_dine_items`, json("POST", item));
+/** Saves a menu item and returns its id (new items get one from the server). */
+export async function saveItem(item: Partial<DineItem> & { org_id: string; name: string; price: number }): Promise<string | undefined> {
+  if (item.id) {
+    await rest(`kc_dine_items?id=eq.${q(item.id)}`, json("PATCH", item));
+    return item.id;
+  }
+  const rows = await rest<{ id: string }[]>(`kc_dine_items?select=id`, json("POST", item, "return=representation"));
+  return rows?.[0]?.id;
 }
 export const deleteItem = (id: string) => rest(`kc_dine_items?id=eq.${q(id)}`, { method: "DELETE" });
 
@@ -231,7 +239,7 @@ export type GuestView = {
     bank: { bank: string | null; name: string | null; number: string } | null;
   };
   table: { name: string };
-  items: Omit<DineItem, "org_id" | "sort">[];
+  items: (Omit<DineItem, "org_id" | "sort" | "stock" | "low_stock_at" | "sold_out_auto"> & { left?: number | null })[];
   visit: null | {
     id: string;
     payment: Payment;
@@ -290,7 +298,7 @@ export type StationTicket = {
   guest: string | null;
   lines: { name: string; qty: number; note: string | null; station: Station }[];
 };
-export type StationView = { venue: { name: string; serve_min: number }; orders: StationTicket[] };
+export type StationView = { venue: { name: string; serve_min: number }; orders: StationTicket[]; low?: { name: string; stock: number }[] };
 export const stationView = (key: string, station: Station | "all") =>
   rest<StationView>(`rpc/kc_dine_station_view`, json("POST", { p_key: key, p_station: station }));
 export const stationMark = (key: string, order: string, station: Station, action: "start" | "ready" | "undo") =>
@@ -346,3 +354,15 @@ export function billSums(total: number, parts: { amount: number; status: string 
   const waiting = parts.filter((p) => p.status === "requested" || p.status === "receipt").reduce((n, p) => n + p.amount, 0);
   return { paid, waiting, left: Math.max(0, total - paid - waiting) };
 }
+
+/* ───────── Stock ───────── */
+
+export type StockReason = "start" | "order" | "rejected" | "finished" | "restock" | "count" | "adjust" | "stop";
+export type StockMove = { id: number; item_id: string; change: number; after: number | null; reason: StockReason; order_id: string | null; note: string | null; created_at: string };
+/** start/adjust: set the number · add: a delivery arrived · count: what is actually on the shelf · stop: stop counting */
+export const stockSet = (itemId: string, mode: "set" | "add" | "count" | "stop", qty?: number, note?: string) =>
+  rest<{ stock: number | null; change?: number }>(`rpc/kc_dine_stock_set`, json("POST", { p_item: itemId, p_mode: mode, p_qty: qty ?? null, p_note: note ?? null }));
+export const stockMoves = (orgId: string, sinceIso: string, itemId?: string) =>
+  rest<StockMove[]>(
+    `kc_dine_stock_log?org_id=eq.${q(orgId)}&created_at=gte.${q(sinceIso)}${itemId ? `&item_id=eq.${q(itemId)}` : ""}&select=id,item_id,change,after,reason,order_id,note,created_at&order=created_at.desc&limit=${itemId ? 60 : 2000}`,
+  );

@@ -114,7 +114,10 @@ function GuestPage() {
     setCart((c) => {
       const next = { ...c };
       if (qty <= 0) delete next[id];
-      else next[id] = { qty: Math.min(50, qty), note: c[id]?.note ?? "" };
+      else {
+        const left = items.find((i) => i.id === id)?.left;
+        next[id] = { qty: Math.min(50, left ?? 50, qty), note: c[id]?.note ?? "" };
+      }
       return next;
     });
   const activeOrders = visit?.orders.filter((o) => o.status !== "served" && o.status !== "rejected").length ?? 0;
@@ -171,7 +174,10 @@ function GuestPage() {
                         <div className="kd-item-text">
                           <strong>{i.name}</strong>
                           {i.description && <span>{i.description}</span>}
-                          <b className="kd-price">{money(i.price, cur)}</b>
+                          <b className="kd-price">
+                            {money(i.price, cur)}
+                            {i.available && i.left != null && i.left > 0 && <em className="kd-left-badge">Only {i.left} left</em>}
+                          </b>
                         </div>
                         <div className="kd-item-act">
                           {!i.available ? (
@@ -186,7 +192,7 @@ function GuestPage() {
                                 <Minus aria-hidden />
                               </button>
                               <span aria-live="polite">{qty}</span>
-                              <button type="button" onClick={() => setQty(i.id, qty + 1)} aria-label={`One more ${i.name}`}>
+                              <button type="button" disabled={i.left != null && qty >= i.left} onClick={() => setQty(i.id, qty + 1)} aria-label={`One more ${i.name}`}>
                                 <Plus aria-hidden />
                               </button>
                             </div>
