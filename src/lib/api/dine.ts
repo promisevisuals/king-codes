@@ -66,13 +66,14 @@ export type DineVisit = {
   guest_phone: string | null;
   payment: Payment;
   paid_method: string | null;
+  paid_amount: number;
   rating: number | null;
   review: string | null;
   opened_at: string;
   closed_at: string | null;
 };
 export type CallKind = "waiter" | "pos" | "receipt" | "cash" | "chase";
-export type DineCall = { id: string; visit_id: string | null; table_id: string; kind: CallKind; done: boolean; created_at: string; claimed_by?: string | null };
+export type DineCall = { id: string; visit_id: string | null; table_id: string; kind: CallKind; done: boolean; created_at: string; claimed_by?: string | null; amount?: number | null; payment_id?: string | null };
 
 const q = encodeURIComponent;
 const json = (method: string, body: unknown, prefer?: string): RequestInit => ({
@@ -120,10 +121,13 @@ export async function saveItem(item: Partial<DineItem> & { org_id: string; name:
 }
 export const deleteItem = (id: string) => rest(`kc_dine_items?id=eq.${q(id)}`, { method: "DELETE" });
 
+// Every visit column except the receipt photo, which is only downloaded when someone opens it.
+const VISIT_COLS = "id,table_id,status,opened_by_staff,guest_name,guest_phone,payment,paid_method,paid_amount,rating,review,opened_at,closed_at";
+
 /** Everything the live board needs: open visits, their orders and open calls. */
 export async function liveBoard(orgId: string) {
   const [visits, calls] = await Promise.all([
-    rest<DineVisit[]>(`kc_dine_visits?org_id=eq.${q(orgId)}&status=eq.open&select=*&order=opened_at.asc`),
+    rest<DineVisit[]>(`kc_dine_visits?org_id=eq.${q(orgId)}&status=eq.open&select=${VISIT_COLS}&order=opened_at.asc`),
     rest<DineCall[]>(`kc_dine_calls?org_id=eq.${q(orgId)}&done=eq.false&select=*&order=created_at.asc`),
   ]);
   const ids = visits.map((v) => v.id);
@@ -163,10 +167,31 @@ export const finishCall = (id: string) => rest(`kc_dine_calls?id=eq.${q(id)}`, j
 export async function openTable(orgId: string, tableId: string) {
   await rest(`kc_dine_visits`, json("POST", { org_id: orgId, table_id: tableId, opened_by_staff: true }));
 }
-export async function markPaid(visitId: string, method: string) {
-  await rest(`kc_dine_visits?id=eq.${q(visitId)}`, json("PATCH", { payment: "paid", paid_method: method }));
-  await rest(`kc_dine_calls?visit_id=eq.${q(visitId)}&kind=in.(pos,receipt,cash)`, json("PATCH", { done: true }));
+/** Marks whatever is still unpaid on the bill as paid (parts already paid stay as they are). */
+export const markPaid = (visitId: string, method: string) => rest(`rpc/kc_dine_staff_pay_rest`, json("POST", { p_visit: visitId, p_method: method }));
+
+/* Parts of a bill (split payments) */
+export type PayMethod = "pos" | "cash" | "transfer";
+export type PayPart = {
+  id: string;
+  amount: number;
+  method: PayMethod;
+  status: "requested" | "receipt" | "paid" | "cancelled";
+  split: "full" | "even" | "items" | "amount";
+  label: string | null;
+  payer: string | null;
+  items: { o: string; i: number; q: number }[] | null;
+  created_at?: string;
+  paid_at?: string | null;
+};
+export const listPayments = (visitId: string) =>
+  rest<PayPart[]>(`kc_dine_payments?visit_id=eq.${q(visitId)}&status=neq.cancelled&select=id,amount,method,status,split,label,payer,items,created_at,paid_at&order=created_at.asc`);
+export async function getPaymentReceipt(id: string) {
+  const rows = await rest<{ receipt_image: string | null }[]>(`kc_dine_payments?id=eq.${q(id)}&select=receipt_image`);
+  return rows[0]?.receipt_image ?? null;
 }
+export const staffPayment = (id: string, action: "paid" | "cancel" | "unpaid", method?: PayMethod) =>
+  rest(`rpc/kc_dine_staff_payment`, json("POST", { p_payment: id, p_action: action, p_method: method ?? null }));
 export async function closeVisit(visitId: string) {
   await rest(`kc_dine_visits?id=eq.${q(visitId)}`, json("PATCH", { status: "closed", closed_at: new Date().toISOString() }));
   await rest(`kc_dine_calls?visit_id=eq.${q(visitId)}`, json("PATCH", { done: true }));
@@ -180,12 +205,12 @@ export async function getReceipt(visitId: string) {
 export async function dayReport(orgId: string, fromIso: string) {
   const [orders, visits] = await Promise.all([
     rest<DineOrder[]>(`kc_dine_orders?org_id=eq.${q(orgId)}&created_at=gte.${q(fromIso)}&select=*&order=created_at.asc`),
-    rest<DineVisit[]>(`kc_dine_visits?org_id=eq.${q(orgId)}&opened_at=gte.${q(fromIso)}&select=*&order=opened_at.desc`),
+    rest<DineVisit[]>(`kc_dine_visits?org_id=eq.${q(orgId)}&opened_at=gte.${q(fromIso)}&select=${VISIT_COLS}&order=opened_at.desc`),
   ]);
   return { orders, visits };
 }
 export const recentReviews = (orgId: string) =>
-  rest<DineVisit[]>(`kc_dine_visits?org_id=eq.${q(orgId)}&rating=not.is.null&select=*&order=opened_at.desc&limit=30`);
+  rest<DineVisit[]>(`kc_dine_visits?org_id=eq.${q(orgId)}&rating=not.is.null&select=${VISIT_COLS}&order=opened_at.desc&limit=30`);
 
 /* ───────── Guests (no sign-in, by table token) ───────── */
 
@@ -213,6 +238,8 @@ export type GuestView = {
     opened_by_staff: boolean;
     rated: boolean;
     total: number;
+    paid?: number;
+    payments?: Omit<PayPart, "created_at" | "paid_at">[];
     orders: Pick<DineOrder, "id" | "items" | "total" | "status" | "note" | "created_at">[];
     open_calls: CallKind[];
   };
@@ -289,7 +316,7 @@ export type WaiterView = {
   venue: { name: string; currency: string; require_approval: boolean; serve_min: number; accept_min: number };
   me: { id: string; name: string; tables: string[] | null; notify: { calls: boolean; ready: boolean; new: boolean }; has_push: boolean };
   tables: { id: string; name: string; bill: number; payment: Payment | null; open: boolean }[];
-  calls: { id: string; table_id: string; kind: CallKind; created_at: string; claimed_by: string | null }[];
+  calls: { id: string; table_id: string; kind: CallKind; created_at: string; claimed_by: string | null; amount?: number | null }[];
   orders: { id: string; table_id: string; status: OrderStatus; note: string | null; created_at: string; ready: boolean; items: { name: string; qty: number; note: string | null }[] }[];
 };
 const r = (fn: string, body: unknown) => rest(`rpc/${fn}`, json("POST", body));
@@ -302,3 +329,20 @@ export const waiterTest = (token: string) => r("kc_dine_waiter_test", { p_token:
 export const waiterAct = (token: string, action: "claim" | "done" | "accept" | "reject" | "served", id: string) =>
   r("kc_dine_waiter_act", { p_token: token, p_action: action, p_id: id });
 export const pushPublicKey = () => r("kc_dine_push_public_key", {}) as Promise<string | null>;
+
+export const guestPay = (
+  token: string,
+  p: { method: PayMethod; split: PayPart["split"]; amount?: number; items?: PayPart["items"]; label?: string; payer?: string; receipt?: string },
+) =>
+  rest<string>(`rpc/kc_dine_guest_pay`, json("POST", {
+    p_token: token, p_method: p.method, p_split: p.split, p_amount: p.amount ?? null, p_items: p.items ?? null,
+    p_label: p.label ?? null, p_payer: p.payer ?? null, p_receipt: p.receipt ?? null,
+  }));
+export const guestCancelPayment = (token: string, id: string) => rest(`rpc/kc_dine_guest_cancel_payment`, json("POST", { p_token: token, p_payment: id }));
+
+/** What is paid, waiting and still left on a bill. */
+export function billSums(total: number, parts: { amount: number; status: string }[]) {
+  const paid = parts.filter((p) => p.status === "paid").reduce((n, p) => n + p.amount, 0);
+  const waiting = parts.filter((p) => p.status === "requested" || p.status === "receipt").reduce((n, p) => n + p.amount, 0);
+  return { paid, waiting, left: Math.max(0, total - paid - waiting) };
+}

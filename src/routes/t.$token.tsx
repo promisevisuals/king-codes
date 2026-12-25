@@ -6,7 +6,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { BellRing, Check, ChevronLeft, Copy, CreditCard, Landmark, Minus, Plus, Receipt, ShoppingBag, Star, Upload, UtensilsCrossed, Wallet, X } from "lucide-react";
 import { type CSSProperties, type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type GuestView, guestCall, guestView, money, placeOrder, rateVisit, shrinkImage, uploadReceipt } from "@/lib/api/dine";
+import { billSums, type GuestView, guestCall, guestCancelPayment, guestPay, guestView, money, type PayMethod, placeOrder, rateVisit, shrinkImage } from "@/lib/api/dine";
 
 export const Route = createFileRoute("/t/$token")({ component: GuestPage });
 
@@ -205,7 +205,7 @@ function GuestPage() {
 
       <div className="kd-actions">
         <CallButton token={token} kind="waiter" active={visit?.open_calls.includes("waiter") ?? false} reload={load} flash={flash} />
-        {visit && visit.total > 0 && visit.payment !== "paid" && (
+        {visit && visit.total > 0 && visit.payment !== "paid" && billSums(visit.total, visit.payments ?? []).left > 0 && (
           <button type="button" className="kd-ghost-btn" onClick={() => setSheet("pay")}>
             <Wallet aria-hidden /> Pay
           </button>
@@ -467,21 +467,34 @@ function TableView({
           <span>Bill so far</span>
           <strong>{money(visit.total, venue.currency)}</strong>
         </div>
-        {visit.payment === "paid" ? (
-          <p className="kd-ok">
-            <Check aria-hidden /> Paid. Thank you!
-          </p>
-        ) : visit.payment === "receipt_uploaded" ? (
-          <p className="kd-mute">Receipt sent. The staff are checking your transfer.</p>
-        ) : visit.payment === "pos_requested" ? (
-          <p className="kd-mute">A waiter is bringing the POS machine.</p>
-        ) : (
-          <button type="button" className="kd-primary" onClick={openPay}>
-            <Wallet aria-hidden /> Ready to pay
-          </button>
-        )}
+        <BillParts data={data} token={token} reload={reload} />
+        {(() => {
+          const sums = billSums(visit.total, visit.payments ?? []);
+          if (visit.payment === "paid" || (visit.total > 0 && sums.paid >= visit.total))
+            return (
+              <p className="kd-ok">
+                <Check aria-hidden /> Paid. Thank you!
+              </p>
+            );
+          if (!(visit.payments ?? []).length && visit.payment === "receipt_uploaded") return <p className="kd-mute">Receipt sent. The staff are checking your transfer.</p>;
+          if (!(visit.payments ?? []).length && visit.payment === "pos_requested") return <p className="kd-mute">A waiter is on the way for payment.</p>;
+          if (sums.left <= 0) return <p className="kd-mute">The whole bill is being paid. The staff will confirm.</p>;
+          return (
+            <>
+              {(sums.paid > 0 || sums.waiting > 0) && (
+                <p className="kd-left">
+                  Still to pay <b>{money(sums.left, venue.currency)}</b>
+                </p>
+              )}
+              <button type="button" className="kd-primary" onClick={openPay}>
+                <Wallet aria-hidden /> {(visit.payments ?? []).length ? "Pay your part" : "Ready to pay"}
+              </button>
+              {!(visit.payments ?? []).length && <p className="kd-mute kd-center-text">Sharing the bill? You can split it on the next screen.</p>}
+            </>
+          );
+        })()}
       </div>
-      {(visit.payment === "paid" || visit.payment === "receipt_uploaded") && !visit.rated && <RateCard token={token} visitId={visit.id} reload={reload} flash={flash} />}
+      {(visit.payment === "paid" || visit.payment === "receipt_uploaded" || (visit.payments ?? []).some((p) => p.status !== "requested")) && !visit.rated && <RateCard token={token} visitId={visit.id} reload={reload} flash={flash} />}
     </section>
   );
 }
@@ -515,73 +528,218 @@ function ChaseButton({ token, asked, reload, flash }: { token: string; asked: bo
   );
 }
 
+/** Payment parts started on this phone, so the guest sees "You" and can cancel their own. */
+const myPartsKey = (token: string) => `kc-dine-myparts-${token}`;
+function myParts(token: string): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(myPartsKey(token)) || "[]") as string[];
+  } catch {
+    return [];
+  }
+}
+function rememberPart(token: string, id: string) {
+  try {
+    localStorage.setItem(myPartsKey(token), JSON.stringify([...myParts(token), id].slice(-30)));
+  } catch {
+    /* private mode */
+  }
+}
+
+type Split = "full" | "even" | "items" | "amount";
+type Unit = { o: string; i: number; name: string; price: number; free: number };
+
 function PaySheet({ data, token, onClose, reload, flash }: { data: GuestView; token: string; onClose: () => void; reload: () => Promise<void>; flash: (m: string) => void }) {
   const { venue, visit } = data;
-  const [mode, setMode] = useState<"" | "transfer">("");
+  const [step, setStep] = useState<"how-much" | "how" | "transfer">("how-much");
+  const [split, setSplit] = useState<Split>("full");
+  const [people, setPeople] = useState(2);
+  const [pick, setPick] = useState<Record<string, number>>({});
+  const [custom, setCustom] = useState("");
+  const [payer, setPayer] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
   const file = useRef<HTMLInputElement>(null);
+
+  const parts = visit?.payments ?? [];
+  const sums = billSums(visit?.total ?? 0, parts);
+  // Items still free to pay for: each line minus what other parts already cover.
+  const units: Unit[] = useMemo(() => {
+    if (!visit) return [];
+    const taken = new Map<string, number>();
+    for (const p of parts) if (p.status !== "cancelled") for (const c of p.items ?? []) taken.set(`${c.o}:${c.i}`, (taken.get(`${c.o}:${c.i}`) ?? 0) + c.q);
+    return visit.orders
+      .filter((o) => o.status !== "rejected")
+      .flatMap((o) => o.items.map((l, i) => ({ o: o.id, i, name: l.name, price: l.price, free: l.unavailable ? 0 : l.qty - (taken.get(`${o.id}:${i}`) ?? 0) })))
+      .filter((u) => u.free > 0);
+  }, [visit, parts]);
   if (!visit) return null;
 
-  const ask = async (kind: "pos" | "cash") => {
+  const share = Math.ceil(visit.total / Math.max(2, people));
+  const itemsTotal = units.reduce((n, u) => n + (pick[`${u.o}:${u.i}`] ?? 0) * u.price, 0);
+  const customAmt = Math.round(Number(custom.replace(/[^\d]/g, "")) || 0);
+  const amount = Math.min(sums.left, split === "full" ? sums.left : split === "even" ? share : split === "items" ? itemsTotal : customAmt);
+  const label =
+    split === "even" ? `1 of ${people} people` : split === "amount" ? "Part of the bill" : split === "items" ? "" : undefined;
+  const canGo = amount > 0 && (split !== "amount" || customAmt > 0);
+
+  const pay = async (method: PayMethod, receipt?: string) => {
     setBusy(true);
+    setErr("");
     try {
-      await guestCall(token, kind);
-      flash(kind === "pos" ? "A waiter is bringing the POS machine" : "A waiter is coming for payment");
+      const id = await guestPay(token, {
+        method,
+        split,
+        amount: split === "even" || split === "amount" ? amount : undefined,
+        items: split === "items" ? units.filter((u) => pick[`${u.o}:${u.i}`]).map((u) => ({ o: u.o, i: u.i, q: pick[`${u.o}:${u.i}`]! })) : undefined,
+        label,
+        payer: payer.trim() || undefined,
+        receipt,
+      });
+      if (id) rememberPart(token, id);
+      flash(method === "pos" ? "A waiter is bringing the POS machine" : method === "cash" ? "A waiter is coming for your payment" : "Receipt sent. The staff will confirm it.");
       await reload();
       onClose();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Please wave to a waiter.");
+      setErr(e instanceof Error ? e.message : "That didn't go through. Please try again or wave to a waiter.");
+      await reload();
     } finally {
       setBusy(false);
     }
   };
   const sendReceipt = async (f: File | undefined) => {
     if (!f) return;
-    setBusy(true);
-    setErr("");
     try {
-      await uploadReceipt(token, await shrinkImage(f));
-      flash("Receipt sent. The staff will confirm it.");
-      await reload();
-      onClose();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "The receipt didn't upload. Please try again.");
-    } finally {
-      setBusy(false);
+      await pay("transfer", await shrinkImage(f));
+    } catch {
+      setErr("The receipt didn't upload. Please try again.");
     }
   };
 
+  const title = step === "how-much" ? "How much are you paying?" : step === "how" ? `How will you pay ${money(amount, venue.currency)}?` : "Pay by transfer";
   return (
-    <Sheet title={mode ? "Pay by transfer" : "How would you like to pay?"} onClose={onClose} onBack={mode ? () => setMode("") : undefined}>
-      <p className="kd-paytotal">
-        Total <strong>{money(visit.total, venue.currency)}</strong>
-      </p>
-      {!mode ? (
+    <Sheet title={title} onClose={onClose} onBack={step === "how" ? () => setStep("how-much") : step === "transfer" ? () => setStep("how") : undefined}>
+      <div className="kd-paysum">
+        <span>
+          Bill <b>{money(visit.total, venue.currency)}</b>
+        </span>
+        {sums.paid > 0 && (
+          <span className="is-paid">
+            Paid <b>{money(sums.paid, venue.currency)}</b>
+          </span>
+        )}
+        {sums.waiting > 0 && (
+          <span>
+            Being paid <b>{money(sums.waiting, venue.currency)}</b>
+          </span>
+        )}
+        <span className="is-left">
+          Left <b>{money(sums.left, venue.currency)}</b>
+        </span>
+      </div>
+
+      {step === "how-much" && (
+        <>
+          <div className="kd-splits" role="radiogroup" aria-label="How much are you paying?">
+            <SplitOption on={split === "full"} onPick={() => setSplit("full")} title={sums.paid + sums.waiting > 0 ? "Everything that's left" : "The whole bill"} note={money(sums.left, venue.currency)} />
+            <SplitOption on={split === "even"} onPick={() => setSplit("even")} title="Split equally" note="Everyone pays the same">
+              {split === "even" && (
+                <div className="kd-people">
+                  <span>Number of people</span>
+                  <div className="kd-stepper">
+                    <button type="button" aria-label="Fewer people" onClick={() => setPeople((n) => Math.max(2, n - 1))}>
+                      <Minus aria-hidden />
+                    </button>
+                    <b aria-live="polite">{people}</b>
+                    <button type="button" aria-label="More people" onClick={() => setPeople((n) => Math.min(30, n + 1))}>
+                      <Plus aria-hidden />
+                    </button>
+                  </div>
+                  <p>
+                    Each person pays <b>{money(share, venue.currency)}</b>
+                    {share > sums.left ? ` (only ${money(sums.left, venue.currency)} is left)` : ""}
+                  </p>
+                </div>
+              )}
+            </SplitOption>
+            <SplitOption on={split === "items"} onPick={() => setSplit("items")} title="Only what I had" note="Choose your items">
+              {split === "items" &&
+                (units.length === 0 ? (
+                  <p className="kd-mute">Every item is already being paid for.</p>
+                ) : (
+                  <ul className="kd-pickitems">
+                    {units.map((u) => {
+                      const k = `${u.o}:${u.i}`;
+                      const n = pick[k] ?? 0;
+                      return (
+                        <li key={k} className={n ? "is-on" : ""}>
+                          <span>
+                            {u.name}
+                            <small>
+                              {money(u.price, venue.currency)}
+                              {u.free > 1 ? ` · ${u.free} left to pay` : ""}
+                            </small>
+                          </span>
+                          <div className="kd-stepper is-small">
+                            <button type="button" aria-label={`One less ${u.name}`} disabled={!n} onClick={() => setPick((p) => ({ ...p, [k]: Math.max(0, n - 1) }))}>
+                              <Minus aria-hidden />
+                            </button>
+                            <b>{n}</b>
+                            <button type="button" aria-label={`One more ${u.name}`} disabled={n >= u.free} onClick={() => setPick((p) => ({ ...p, [k]: Math.min(u.free, n + 1) }))}>
+                              <Plus aria-hidden />
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ))}
+            </SplitOption>
+            <SplitOption on={split === "amount"} onPick={() => setSplit("amount")} title="A different amount" note="Type how much">
+              {split === "amount" && (
+                <label className="kd-amount">
+                  <span>{venue.currency}</span>
+                  <input inputMode="numeric" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="0" aria-label="Amount you are paying" autoFocus />
+                </label>
+              )}
+            </SplitOption>
+          </div>
+          <label className="kd-field">
+            <span>Your name (optional)</span>
+            <input value={payer} onChange={(e) => setPayer(e.target.value)} maxLength={40} placeholder="So the staff know whose payment it is" />
+          </label>
+          <button type="button" className="kd-primary" disabled={!canGo} onClick={() => setStep("how")}>
+            Pay {canGo ? money(amount, venue.currency) : ""}
+          </button>
+        </>
+      )}
+
+      {step === "how" && (
         <div className="kd-paylist">
-          <button type="button" className="kd-payopt" disabled={busy} onClick={() => void ask("pos")}>
+          <button type="button" className="kd-payopt" disabled={busy} onClick={() => void pay("pos")}>
             <CreditCard aria-hidden />
             <span>
-              <b>Card (POS)</b>A waiter brings the POS machine to your table
+              <b>Card (POS)</b>A waiter brings the POS machine to you
             </span>
           </button>
           {venue.bank && (
-            <button type="button" className="kd-payopt" onClick={() => setMode("transfer")}>
+            <button type="button" className="kd-payopt" onClick={() => setStep("transfer")}>
               <Landmark aria-hidden />
               <span>
                 <b>Bank transfer</b>Copy the account, pay in your bank app, upload the receipt
               </span>
             </button>
           )}
-          <button type="button" className="kd-payopt" disabled={busy} onClick={() => void ask("cash")}>
+          <button type="button" className="kd-payopt" disabled={busy} onClick={() => void pay("cash")}>
             <Wallet aria-hidden />
             <span>
-              <b>Cash</b>A waiter comes to collect payment
+              <b>Cash</b>A waiter comes to collect it
             </span>
           </button>
         </div>
-      ) : (
+      )}
+
+      {step === "transfer" && (
         <div className="kd-transfer">
           <dl>
             {venue.bank?.bank && (
@@ -599,17 +757,13 @@ function PaySheet({ data, token, onClose, reload, flash }: { data: GuestView; to
             <dt>Account number</dt>
             <dd className="kd-acct">{venue.bank?.number}</dd>
           </dl>
-          <button
-            type="button"
-            className="kd-ghost-btn kd-wide"
-            onClick={() => {
-              void navigator.clipboard?.writeText(venue.bank?.number ?? "").then(() => setCopied(true));
-            }}
-          >
+          <button type="button" className="kd-ghost-btn kd-wide" onClick={() => void navigator.clipboard?.writeText(venue.bank?.number ?? "").then(() => setCopied(true))}>
             <Copy aria-hidden /> {copied ? "Copied" : "Copy account number"}
           </button>
           <ol className="kd-howto">
-            <li>Open your bank app and send {money(visit.total, venue.currency)}.</li>
+            <li>
+              Open your bank app and send <b>{money(amount, venue.currency)}</b>.
+            </li>
             <li>Take a screenshot or download the receipt.</li>
             <li>Upload it here. The staff will check it and confirm.</li>
           </ol>
@@ -621,6 +775,53 @@ function PaySheet({ data, token, onClose, reload, flash }: { data: GuestView; to
       )}
       {err && <p className="kd-err">{err}</p>}
     </Sheet>
+  );
+}
+
+function SplitOption({ on, onPick, title, note, children }: { on: boolean; onPick: () => void; title: string; note: string; children?: ReactNode }) {
+  return (
+    <div className={`kd-split${on ? " is-on" : ""}`}>
+      <button type="button" role="radio" aria-checked={on} onClick={onPick}>
+        <span className="kd-radio" aria-hidden />
+        <b>{title}</b>
+        <span className="kd-mute">{note}</span>
+      </button>
+      {children}
+    </div>
+  );
+}
+
+/** The bill's parts on the "Your table" tab: who is paying what, and what's left. */
+function BillParts({ data, token, reload }: { data: GuestView; token: string; reload: () => Promise<void> }) {
+  const { visit, venue } = data;
+  const mine = myParts(token);
+  const parts = visit?.payments ?? [];
+  if (!visit || parts.length === 0) return null;
+  const STATUS: Record<string, string> = { requested: "Waiting for the waiter", receipt: "Checking the transfer", paid: "Paid" };
+  const METHOD: Record<string, string> = { pos: "Card", cash: "Cash", transfer: "Transfer" };
+  return (
+    <ul className="kd-parts">
+      {parts.map((p) => (
+        <li key={p.id} className={`is-${p.status}`}>
+          <div>
+            <b>{money(p.amount, venue.currency)}</b>
+            <span>
+              {mine.includes(p.id) ? "You" : p.payer || "Someone"} · {METHOD[p.method]}
+              {p.label ? ` · ${p.label}` : ""}
+            </span>
+          </div>
+          <span className="kd-partstatus">
+            {p.status === "paid" && <Check aria-hidden />}
+            {STATUS[p.status]}
+          </span>
+          {mine.includes(p.id) && p.status === "requested" && (
+            <button type="button" className="kd-linkbtn" onClick={() => void guestCancelPayment(token, p.id).then(reload)}>
+              Cancel
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 

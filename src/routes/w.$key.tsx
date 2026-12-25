@@ -323,6 +323,7 @@ function Board({ token, onSignedOut }: { token: string; onSignedOut: () => void 
                 <Icon aria-hidden className="kw-call-icon" />
                 <div className="kw-grow">
                   <b>{tableName(c.table_id)}</b> {CALL_TEXT[c.kind]}
+                  {c.amount ? <b className="kw-amt"> {money(c.amount, data.venue.currency)}</b> : null}
                   <span className="kw-meta">
                     {mins(c.created_at, now)} min ago
                     {c.claimed_by ? ` · ${mine ? "You're on it" : `${c.claimed_by} is on it`}` : ""}

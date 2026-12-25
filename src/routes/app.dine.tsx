@@ -25,7 +25,13 @@ import {
   type DineVenue,
   type DineVisit,
   finishCall,
+  getPaymentReceipt,
   getReceipt,
+  billSums,
+  listPayments,
+  type PayMethod,
+  type PayPart,
+  staffPayment,
   getVenue,
   listItems,
   listTables,
@@ -349,6 +355,7 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
                 {c.kind === "receipt" ? <Receipt className="size-5" /> : c.kind === "chase" ? <AlarmClock className="size-5" /> : c.kind === "waiter" ? <BellRing className="size-5" /> : <CreditCard className="size-5" />}
                 <span className="flex-1">
                   <b>{tableName(c.table_id)}</b> {CALL_LABEL[c.kind]}
+                  {c.amount ? <b> · {money(c.amount, cur)}</b> : null}
                   <span className="text-mute"> · {new Date(c.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
                   {c.claimed_by && <span className="ml-2 rounded-full bg-ok-soft px-2 py-0.5 text-xs font-semibold">{c.claimed_by} is on it</span>}
                 </span>
@@ -475,7 +482,9 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
                       {v ? (
                         <>
                           <span className="block text-sm text-ink">{money(totalOf(v.id), cur)}</span>
-                          <span className="block text-xs">{PAY_LABEL[v.payment]}</span>
+                          <span className="block text-xs">
+                            {v.payment !== "paid" && v.paid_amount > 0 ? `Part paid · ${money(Math.max(0, totalOf(v.id) - v.paid_amount), cur)} left` : PAY_LABEL[v.payment]}
+                          </span>
                         </>
                       ) : (
                         <span className="text-sm">{venue.require_open_table ? "Free · tap to open" : "Free"}</span>
@@ -754,6 +763,8 @@ function DeviceDialog({ prefs, onChange, onClose }: { prefs: DevicePrefs; onChan
   );
 }
 
+const METHOD_LABEL: Record<string, string> = { pos: "Card (POS)", cash: "Cash", transfer: "Transfer", split: "Split" };
+
 function BillDialog({
   visit,
   orders,
@@ -769,12 +780,27 @@ function BillDialog({
   onClose: () => void;
   act: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
-  const [receipt, setReceipt] = useState<string | null>(null);
-  const [method, setMethod] = useState("pos");
+  const [parts, setParts] = useState<PayPart[] | null>(null);
+  const [receipts, setReceipts] = useState<Record<string, string | null>>({});
+  const [oldReceipt, setOldReceipt] = useState<string | null>(null);
+  const [method, setMethod] = useState<PayMethod>("pos");
   const total = orders.filter((o) => o.status !== "rejected").reduce((n, o) => n + o.total, 0);
+
+  const loadParts = useCallback(() => listPayments(visit.id).then(setParts).catch(() => setParts([])), [visit.id]);
   useEffect(() => {
-    if (visit.payment === "receipt_uploaded" || visit.paid_method === "transfer") getReceipt(visit.id).then(setReceipt).catch(() => setReceipt(null));
-  }, [visit.id, visit.payment, visit.paid_method]);
+    void loadParts();
+    const t = window.setInterval(() => void loadParts(), 5000);
+    return () => window.clearInterval(t);
+  }, [loadParts, visit.payment, visit.paid_amount]);
+  // Bills paid the old way (before split payments) keep their single receipt.
+  useEffect(() => {
+    if (parts && parts.length === 0 && (visit.payment === "receipt_uploaded" || visit.paid_method === "transfer")) getReceipt(visit.id).then(setOldReceipt).catch(() => setOldReceipt(null));
+  }, [parts, visit.id, visit.payment, visit.paid_method]);
+
+  const doPart = (fn: () => Promise<unknown>) => act(fn).then(() => loadParts());
+  const sums = billSums(total, parts ?? []);
+  const fullyPaid = visit.payment === "paid" || (total > 0 && sums.paid >= total);
+
   return (
     <Dialog open onClose={onClose} title={`${table} · bill`} wide>
       <div className="grid gap-4">
@@ -800,41 +826,124 @@ function BillDialog({
             </li>
           ))}
         </ul>
-        <div className="flex items-center justify-between rounded-xl bg-sunk p-3 text-lg">
-          <span>Total</span>
-          <b>{money(total, currency)}</b>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="rounded-xl bg-sunk p-3">
+            <span className="block text-xs text-mute">Total</span>
+            <b className="text-lg">{money(total, currency)}</b>
+          </div>
+          <div className="rounded-xl bg-ok-soft p-3">
+            <span className="block text-xs text-mute">Paid</span>
+            <b className="text-lg">{money(fullyPaid && !(parts ?? []).length ? total : sums.paid, currency)}</b>
+          </div>
+          <div className="rounded-xl bg-gold-soft p-3">
+            <span className="block text-xs text-mute">Waiting to confirm</span>
+            <b className="text-lg">{money(sums.waiting, currency)}</b>
+          </div>
+          <div className={clsx("rounded-xl p-3", fullyPaid ? "bg-ok-soft" : "bg-danger-soft")}>
+            <span className="block text-xs text-mute">Left to pay</span>
+            <b className="text-lg">{money(fullyPaid ? 0 : sums.left, currency)}</b>
+          </div>
         </div>
-        <p>
-          Payment: <b>{PAY_LABEL[visit.payment]}</b>
-          {visit.paid_method ? ` (${visit.paid_method})` : ""}
-        </p>
-        {receipt && (
+
+        {(parts ?? []).length > 0 && (
+          <div className="grid gap-2">
+            <h3 className="font-semibold">Payments {parts!.length > 1 ? `(split into ${parts!.length})` : ""}</h3>
+            {parts!.map((p) => (
+              <div key={p.id} className={clsx("grid gap-2 rounded-xl border p-3", p.status === "paid" ? "border-ok/40 bg-ok-soft/60" : "border-line")}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <b className="text-lg">{money(p.amount, currency)}</b>
+                  <span className="rounded-full bg-sunk px-2 py-0.5 text-xs font-semibold">{METHOD_LABEL[p.method]}</span>
+                  <span className="text-sm text-mute">
+                    {p.payer ? `${p.payer} · ` : ""}
+                    {p.label ?? (p.split === "full" ? "Whole bill" : "")}
+                  </span>
+                  <span className={clsx("ml-auto text-sm font-semibold", p.status === "paid" ? "text-ok" : "text-gold-deep")}>
+                    {p.status === "paid" ? "Paid" : p.status === "receipt" ? "Receipt to check" : "Waiting for the waiter"}
+                  </span>
+                </div>
+                {p.method === "transfer" && (
+                  <div>
+                    {receipts[p.id] === undefined ? (
+                      <Button size="sm" variant="ghost" onClick={() => void getPaymentReceipt(p.id).then((r) => setReceipts((x) => ({ ...x, [p.id]: r })))}>
+                        <Receipt className="size-4" /> View receipt
+                      </Button>
+                    ) : receipts[p.id] ? (
+                      <a href={receipts[p.id]!} target="_blank" rel="noreferrer">
+                        <img src={receipts[p.id]!} alt="Transfer receipt" className="max-h-72 rounded-lg border border-line" />
+                      </a>
+                    ) : (
+                      <p className="text-sm text-mute">No receipt picture.</p>
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {p.status !== "paid" ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="gold"
+                        onClick={() => {
+                          if (p.method === "transfer" && !window.confirm(`Did ${money(p.amount, currency)} arrive in your bank account? Receipts can be faked, so check your bank app first.`)) return;
+                          void doPart(() => staffPayment(p.id, "paid"));
+                        }}
+                      >
+                        <Check className="size-4" /> Confirm {money(p.amount, currency)} paid
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => window.confirm("Cancel this payment? The guest can pay another way.") && void doPart(() => staffPayment(p.id, "cancel"))}>
+                        Cancel
+                      </Button>
+                    </>
+                  ) : (
+                    <Button size="sm" variant="ghost" onClick={() => window.confirm("Mark this payment as not paid?") && void doPart(() => staffPayment(p.id, "unpaid"))}>
+                      Undo
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+            {sums.waiting > 0 && <Notice tone="warn">For transfers, check your bank app shows the money before you confirm. Receipts can be faked.</Notice>}
+          </div>
+        )}
+
+        {oldReceipt && (
           <div>
             <Notice tone="warn">Check your bank app shows this money before you confirm. Receipts can be faked.</Notice>
-            <a href={receipt} target="_blank" rel="noreferrer" className="mt-2 block">
-              <img src={receipt} alt="Transfer receipt uploaded by the guest" className="max-h-96 rounded-xl border border-line" />
+            <a href={oldReceipt} target="_blank" rel="noreferrer" className="mt-2 block">
+              <img src={oldReceipt} alt="Transfer receipt uploaded by the guest" className="max-h-96 rounded-xl border border-line" />
             </a>
           </div>
         )}
-        {visit.payment !== "paid" ? (
-          <div className="flex flex-wrap items-end gap-2">
-            <Field label="Paid by" className="w-40">
-              <Select value={method} onChange={(e) => setMethod(e.target.value)}>
+
+        {!fullyPaid ? (
+          <div className="flex flex-wrap items-end gap-2 rounded-xl bg-sunk p-3">
+            <Field label={sums.paid + sums.waiting > 0 ? "Rest paid by" : "Paid by"} className="w-40">
+              <Select value={method} onChange={(e) => setMethod(e.target.value as PayMethod)}>
                 <option value="pos">Card (POS)</option>
                 <option value="transfer">Transfer</option>
                 <option value="cash">Cash</option>
               </Select>
             </Field>
-            <Button variant="gold" onClick={() => void act(() => markPaid(visit.id, method))}>
-              <Check className="size-4" /> Mark as paid
+            <Button
+              variant="gold"
+              onClick={() => {
+                if (sums.waiting > 0 && !window.confirm("Some payments are still waiting. This replaces them with one payment for everything left. Continue?")) return;
+                void doPart(() => markPaid(visit.id, method));
+              }}
+            >
+              <Check className="size-4" /> {sums.paid > 0 ? `Mark the rest (${money(total - sums.paid, currency)}) as paid` : "Mark whole bill as paid"}
             </Button>
           </div>
-        ) : null}
+        ) : (
+          <Notice tone="ok">
+            Fully paid{visit.paid_method ? ` · ${METHOD_LABEL[visit.paid_method] ?? visit.paid_method}` : ""}.
+          </Notice>
+        )}
         <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-4">
           <Button
             variant="ghost"
             onClick={() => {
-              if (visit.payment !== "paid" && !window.confirm("This bill isn't marked as paid. Close the table anyway?")) return;
+              if (!fullyPaid && !window.confirm("This bill isn't fully paid. Close the table anyway?")) return;
               void act(() => closeVisit(visit.id)).then(onClose);
             }}
           >
