@@ -1,6 +1,6 @@
 import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
 import clsx from "clsx";
-import { Building2, CircleUserRound, FolderKanban, QrCode, ScanLine, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Building2, CircleUserRound, FolderKanban, QrCode, ScanLine, ShieldCheck, UtensilsCrossed, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 import { AppIcon, Wordmark } from "@/components/brand";
 import { UpgradeDialog } from "@/components/upgrade-dialog";
@@ -11,13 +11,15 @@ import { PvSignature } from "@/components/pv-brand";
 
 export const Route = createFileRoute("/app")({ component: AppLayout });
 
-type NavItem = { to: string; label: string; icon: LucideIcon; exact?: boolean };
+type NavItem = { to: string; label: string; icon: LucideIcon; exact?: boolean; desktopOnly?: boolean };
 
 const NAV: NavItem[] = [
   { to: "/app", label: "Create", icon: QrCode, exact: true },
   { to: "/app/scan", label: "Scan", icon: ScanLine },
   { to: "/app/codes", label: "My codes", icon: FolderKanban },
   { to: "/app/business", label: "Business", icon: Building2 },
+  // On phones the bottom bar has room for five; table ordering opens from the Business page there.
+  { to: "/app/dine", label: "Table ordering", icon: UtensilsCrossed, desktopOnly: true },
   { to: "/app/account", label: "Account", icon: CircleUserRound },
 ];
 
@@ -141,7 +143,7 @@ function AppLayout() {
       {/* Mobile tab bar */}
       <nav aria-label="Main" className="tabbar-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-card/95 pt-1.5 backdrop-blur lg:hidden">
         <div className="mx-auto grid max-w-lg grid-cols-5">
-          {NAV.map((item) => {
+          {NAV.filter((n) => !n.desktopOnly).map((item) => {
             const active = isActive(item);
             return (
               <Link

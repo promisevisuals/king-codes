@@ -100,7 +100,14 @@ function BusinessPage() {
     <div>
       <PageHeader
         title="Business"
-        description="Staff clock in by scanning a QR at your door. You see who's in, who's late, and export the month."
+        description={
+          <>
+            Staff clock in by scanning a QR at your door. You see who's in, who's late, and export the month.{" "}
+            <Link to="/app/dine" className="font-semibold text-gold-deep underline underline-offset-2">
+              Run a restaurant or lounge? Set up table ordering
+            </Link>
+          </>
+        }
         action={
           isBusiness && orgs && orgs.length > 1 ? (
             <Select aria-label="Business" value={orgId} onChange={(e) => setOrgId(e.target.value)} className="w-56">

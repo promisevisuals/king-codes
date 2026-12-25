@@ -1,0 +1,958 @@
+/**
+ * King Codes Dine dashboard: the restaurant's side of table ordering.
+ * Live (orders, waiter calls, bills) · Menu · Tables & QR · Settings · Sales & reviews.
+ * The live board refreshes every few seconds and beeps when something new arrives.
+ */
+import { createFileRoute, Link } from "@tanstack/react-router";
+import clsx from "clsx";
+import { BellRing, Check, CreditCard, Eye, Printer, Receipt, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
+import { toDataURL } from "qrcode";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { Button, Dialog, Empty, Field, Input, Notice, PageHeader, Panel, Segmented, Select, Stat, Textarea, Toggle } from "@/components/ui";
+import { createOrganisation, listOrganisations, type KCOrganisation } from "@/lib/api/business";
+import {
+  addTables,
+  closeVisit,
+  dayReport,
+  deleteItem,
+  deleteTable,
+  type DineCall,
+  type DineItem,
+  type DineOrder,
+  type DineTable,
+  type DineVenue,
+  type DineVisit,
+  finishCall,
+  getReceipt,
+  getVenue,
+  listItems,
+  listTables,
+  liveBoard,
+  markPaid,
+  money,
+  openTable,
+  type OrderStatus,
+  recentReviews,
+  saveItem,
+  saveVenue,
+  setOrderStatus,
+  tableUrl,
+  updateTable,
+} from "@/lib/api/dine";
+import { useApp } from "@/lib/app-state";
+
+export const Route = createFileRoute("/app/dine")({ component: DinePage });
+
+type Tab = "live" | "menu" | "tables" | "settings" | "report";
+const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Please try again.");
+
+function DinePage() {
+  const { session, ready, isBusiness, isAdmin, upgrade } = useApp();
+  const [orgs, setOrgs] = useState<KCOrganisation[] | null>(null);
+  const [orgId, setOrgId] = useState("");
+  const [venue, setVenue] = useState<DineVenue | null | undefined>(undefined);
+  const [tab, setTab] = useState<Tab>("live");
+  const allowed = isBusiness || isAdmin;
+
+  const loadOrgs = useCallback(async () => {
+    const list = await listOrganisations().catch(() => [] as KCOrganisation[]);
+    setOrgs(list);
+    setOrgId((c) => (list.some((o) => o.id === c) ? c : list[0]?.id || ""));
+  }, []);
+  useEffect(() => {
+    if (session && allowed) void loadOrgs();
+  }, [session, allowed, loadOrgs]);
+  useEffect(() => {
+    if (!orgId) return setVenue(undefined);
+    setVenue(undefined);
+    getVenue(orgId).then(setVenue).catch(() => setVenue(null));
+  }, [orgId]);
+
+  if (ready && !session) {
+    return (
+      <div>
+        <PageHeader title="Table ordering" description="Guests scan the code on their table, order, call a waiter and pay. You see it all live." />
+        <Empty icon={<UtensilsCrossed className="size-6" />} title="Sign in to set up table ordering" action={<Link to="/app/account"><Button variant="primary">Sign in</Button></Link>}>
+          Your menu, tables and orders are stored securely in your account.
+        </Empty>
+      </div>
+    );
+  }
+  if (ready && session && !allowed) {
+    return (
+      <div>
+        <PageHeader title="Table ordering" description="Guests scan the code on their table, order, call a waiter and pay. You see it all live." />
+        <Empty icon={<UtensilsCrossed className="size-6" />} title="Table ordering is part of the Business plan" action={<Button variant="gold" onClick={() => upgrade("business")}>See the Business plan</Button>}>
+          Give every table its own QR code. Orders, waiter calls and bills arrive on this screen.
+        </Empty>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title={venue?.display_name || "Table ordering"}
+        description="Guests scan the code on their table to order, call a waiter and pay. Everything arrives here."
+        action={
+          orgs && orgs.length > 1 ? (
+            <Select aria-label="Venue" value={orgId} onChange={(e) => setOrgId(e.target.value)} className="w-56">
+              {orgs.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </Select>
+          ) : null
+        }
+      />
+      {orgs && orgs.length === 0 ? (
+        <CreateVenue
+          onCreated={async (id) => {
+            await loadOrgs();
+            setOrgId(id);
+            setTab("settings");
+          }}
+        />
+      ) : !orgId || venue === undefined ? (
+        <p className="text-mute">Loading…</p>
+      ) : venue === null ? (
+        <Panel title="Set up table ordering for this venue" description="Start with the name guests will see. You can change everything later.">
+          <SettingsForm orgId={orgId} venue={null} defaultName={orgs?.find((o) => o.id === orgId)?.name || ""} onSaved={setVenue} />
+        </Panel>
+      ) : (
+        <>
+          <Segmented<Tab>
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "live", label: "Live" },
+              { value: "menu", label: "Menu" },
+              { value: "tables", label: "Tables & QR" },
+              { value: "report", label: "Sales & reviews" },
+              { value: "settings", label: "Settings" },
+            ]}
+          />
+          <div className="mt-5">
+            {tab === "live" && <LiveBoard orgId={orgId} venue={venue} />}
+            {tab === "menu" && <MenuEditor orgId={orgId} venue={venue} />}
+            {tab === "tables" && <TablesEditor orgId={orgId} venue={venue} />}
+            {tab === "report" && <Report orgId={orgId} venue={venue} />}
+            {tab === "settings" && (
+              <Panel title="Venue settings">
+                <SettingsForm orgId={orgId} venue={venue} defaultName={venue.display_name} onSaved={setVenue} />
+              </Panel>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CreateVenue({ onCreated }: { onCreated: (id: string) => Promise<void> }) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Panel title="Add your venue" description="The restaurant, lounge, bar or hotel this is for.">
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!name.trim()) return;
+          setBusy(true);
+          try {
+            const org = await createOrganisation(name.trim());
+            await onCreated(org.id);
+          } catch (err) {
+            toast.error(errText(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <Field label="Venue name" className="min-w-64 flex-1">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Royal Lounge" />
+        </Field>
+        <Button type="submit" variant="primary" busy={busy}>
+          Add venue
+        </Button>
+      </form>
+    </Panel>
+  );
+}
+
+/* ───────── Live board ───────── */
+
+const NEXT: Partial<Record<OrderStatus, { to: OrderStatus; label: string }>> = {
+  pending: { to: "accepted", label: "Accept" },
+  accepted: { to: "preparing", label: "Preparing" },
+  preparing: { to: "served", label: "Served" },
+};
+const STATUS_LABEL: Record<OrderStatus, string> = { pending: "New", accepted: "Accepted", preparing: "Preparing", served: "Served", rejected: "Rejected" };
+const CALL_LABEL: Record<DineCall["kind"], string> = { waiter: "is calling a waiter", pos: "wants to pay by card (bring the POS)", cash: "wants to pay cash", receipt: "uploaded a transfer receipt" };
+const PAY_LABEL: Record<DineVisit["payment"], string> = { unpaid: "Not paid", pos_requested: "Waiting for POS or cash", receipt_uploaded: "Receipt to check", paid: "Paid" };
+
+function beep() {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    [0, 0.18].forEach((t) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = 880;
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.3, ctx.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.16);
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + t);
+      o.stop(ctx.currentTime + t + 0.18);
+    });
+  } catch {
+    /* no audio */
+  }
+}
+
+function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
+  const [tables, setTables] = useState<DineTable[]>([]);
+  const [board, setBoard] = useState<{ visits: DineVisit[]; orders: DineOrder[]; calls: DineCall[] } | null>(null);
+  const [sound, setSound] = useState(() => localStorage.getItem("kc-dine-sound") !== "off");
+  const [openId, setOpenId] = useState("");
+  const seen = useRef<Set<string> | null>(null);
+  const cur = venue.currency;
+
+  const refresh = useCallback(async () => {
+    try {
+      const b = await liveBoard(orgId);
+      const keys = [...b.orders.filter((o) => o.status === "pending").map((o) => "o" + o.id), ...b.calls.map((c) => "c" + c.id)];
+      if (seen.current && keys.some((k) => !seen.current!.has(k)) && localStorage.getItem("kc-dine-sound") !== "off") beep();
+      seen.current = new Set(keys);
+      setBoard(b);
+    } catch {
+      /* keep the last board; try again on the next tick */
+    }
+  }, [orgId]);
+
+  useEffect(() => {
+    listTables(orgId).then(setTables).catch(() => setTables([]));
+    void refresh();
+    const t = window.setInterval(() => void refresh(), 5000);
+    return () => window.clearInterval(t);
+  }, [orgId, refresh]);
+
+  const tableName = (id: string) => tables.find((t) => t.id === id)?.name ?? "Table";
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await refresh();
+    } catch (e) {
+      toast.error(errText(e));
+    }
+  };
+
+  if (!board) return <p className="text-mute">Loading live orders…</p>;
+  const queue = board.orders.filter((o) => o.status === "pending" || o.status === "accepted" || o.status === "preparing");
+  const visitOf = (tableId: string) => board.visits.find((v) => v.table_id === tableId);
+  const totalOf = (visitId: string) => board.orders.filter((o) => o.visit_id === visitId && o.status !== "rejected").reduce((n, o) => n + o.total, 0);
+  const openVisit = board.visits.find((v) => v.id === openId);
+
+  return (
+    <div className="grid gap-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <Notice tone={venue.accepting_orders ? "ok" : "warn"}>
+          {venue.accepting_orders ? "Taking orders from tables." : "Table ordering is paused (Settings)."}{" "}
+          {venue.require_approval ? "New orders wait for you to accept them." : "New orders go straight to preparing."}
+        </Notice>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            const next = !sound;
+            setSound(next);
+            localStorage.setItem("kc-dine-sound", next ? "on" : "off");
+            if (next) beep();
+          }}
+        >
+          {sound ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />} Sound {sound ? "on" : "off"}
+        </Button>
+      </div>
+
+      {board.calls.length > 0 && (
+        <Panel title="Needs attention">
+          <ul className="grid gap-2">
+            {board.calls.map((c) => (
+              <li key={c.id} className={clsx("flex flex-wrap items-center gap-3 rounded-xl p-3", c.kind === "waiter" ? "bg-warn-soft" : "bg-gold-soft")}>
+                {c.kind === "receipt" ? <Receipt className="size-5" /> : c.kind === "waiter" ? <BellRing className="size-5" /> : <CreditCard className="size-5" />}
+                <span className="flex-1">
+                  <b>{tableName(c.table_id)}</b> {CALL_LABEL[c.kind]}
+                  <span className="text-mute"> · {new Date(c.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+                </span>
+                {c.visit_id && (
+                  <Button size="sm" onClick={() => setOpenId(c.visit_id!)}>
+                    Open bill
+                  </Button>
+                )}
+                <Button size="sm" variant="primary" onClick={() => void act(() => finishCall(c.id))}>
+                  <Check className="size-4" /> Done
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      <Panel title={`Orders in progress (${queue.length})`}>
+        {queue.length === 0 ? (
+          <p className="text-mute">No orders waiting. New orders appear here with a sound.</p>
+        ) : (
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {queue.map((o) => (
+              <li key={o.id} className={clsx("rounded-2xl border p-4", o.status === "pending" ? "border-gold bg-gold-soft/50" : "border-line")}>
+                <div className="flex items-center justify-between gap-2">
+                  <b className="font-display text-lg">{tableName(o.table_id)}</b>
+                  <span className="rounded-full bg-sunk px-2.5 py-0.5 text-xs font-semibold">{STATUS_LABEL[o.status]}</span>
+                </div>
+                <p className="text-xs text-mute">{new Date(o.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>
+                <ul className="my-2 text-[15px]">
+                  {o.items.map((l, i) => (
+                    <li key={i}>
+                      <b>{l.qty}×</b> {l.name}
+                      {l.note ? <em className="text-mute"> · {l.note}</em> : null}
+                    </li>
+                  ))}
+                </ul>
+                {o.note && <p className="mb-2 rounded-lg bg-sunk p-2 text-sm">“{o.note}”</p>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="mr-auto font-semibold">{money(o.total, cur)}</span>
+                  {o.status === "pending" && (
+                    <Button size="sm" variant="danger" onClick={() => void act(() => setOrderStatus(o.id, "rejected"))}>
+                      Reject
+                    </Button>
+                  )}
+                  {NEXT[o.status] && (
+                    <Button size="sm" variant="primary" onClick={() => void act(() => setOrderStatus(o.id, NEXT[o.status]!.to))}>
+                      {NEXT[o.status]!.label}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <Panel title="Tables" description="Tap a table to see its bill, take payment and close it for the next guests.">
+        {tables.length === 0 ? (
+          <p className="text-mute">Add tables in “Tables & QR”.</p>
+        ) : (
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+            {tables
+              .filter((t) => t.active)
+              .map((t) => {
+                const v = visitOf(t.id);
+                const calls = board.calls.filter((c) => c.table_id === t.id).length;
+                return (
+                  <li key={t.id}>
+                    <button
+                      type="button"
+                      onClick={() => (v ? setOpenId(v.id) : venue.require_open_table ? void act(() => openTable(orgId, t.id)) : undefined)}
+                      className={clsx(
+                        "w-full rounded-2xl p-3 text-left shadow-card transition",
+                        v ? (v.payment === "paid" ? "bg-ok-soft" : "bg-card hover:bg-sunk") : "bg-sunk text-mute",
+                        calls > 0 && "ring-2 ring-gold",
+                      )}
+                    >
+                      <b className="block text-ink">{t.name}</b>
+                      {v ? (
+                        <>
+                          <span className="block text-sm text-ink">{money(totalOf(v.id), cur)}</span>
+                          <span className="block text-xs">{PAY_LABEL[v.payment]}</span>
+                        </>
+                      ) : (
+                        <span className="text-sm">{venue.require_open_table ? "Free · tap to open" : "Free"}</span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+          </ul>
+        )}
+      </Panel>
+
+      {openVisit && (
+        <BillDialog
+          visit={openVisit}
+          orders={board.orders.filter((o) => o.visit_id === openVisit.id)}
+          table={tableName(openVisit.table_id)}
+          currency={cur}
+          onClose={() => setOpenId("")}
+          act={act}
+        />
+      )}
+    </div>
+  );
+}
+
+function BillDialog({
+  visit,
+  orders,
+  table,
+  currency,
+  onClose,
+  act,
+}: {
+  visit: DineVisit;
+  orders: DineOrder[];
+  table: string;
+  currency: string;
+  onClose: () => void;
+  act: (fn: () => Promise<unknown>) => Promise<void>;
+}) {
+  const [receipt, setReceipt] = useState<string | null>(null);
+  const [method, setMethod] = useState("pos");
+  const total = orders.filter((o) => o.status !== "rejected").reduce((n, o) => n + o.total, 0);
+  useEffect(() => {
+    if (visit.payment === "receipt_uploaded" || visit.paid_method === "transfer") getReceipt(visit.id).then(setReceipt).catch(() => setReceipt(null));
+  }, [visit.id, visit.payment, visit.paid_method]);
+  return (
+    <Dialog open onClose={onClose} title={`${table} · bill`} wide>
+      <div className="grid gap-4">
+        {(visit.guest_name || visit.guest_phone) && (
+          <p className="text-sm text-mute">
+            Guest: {visit.guest_name}
+            {visit.guest_phone ? ` · ${visit.guest_phone}` : ""}
+          </p>
+        )}
+        <ul className="divide-y divide-line">
+          {orders.map((o) => (
+            <li key={o.id} className={clsx("py-2", o.status === "rejected" && "text-mute line-through")}>
+              {o.items.map((l, i) => (
+                <div key={i} className="flex justify-between gap-3">
+                  <span>
+                    {l.qty} × {l.name}
+                  </span>
+                  <span>{money(l.price * l.qty, currency)}</span>
+                </div>
+              ))}
+              <span className="text-xs text-mute">{STATUS_LABEL[o.status]}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="flex items-center justify-between rounded-xl bg-sunk p-3 text-lg">
+          <span>Total</span>
+          <b>{money(total, currency)}</b>
+        </div>
+        <p>
+          Payment: <b>{PAY_LABEL[visit.payment]}</b>
+          {visit.paid_method ? ` (${visit.paid_method})` : ""}
+        </p>
+        {receipt && (
+          <div>
+            <Notice tone="warn">Check your bank app shows this money before you confirm. Receipts can be faked.</Notice>
+            <a href={receipt} target="_blank" rel="noreferrer" className="mt-2 block">
+              <img src={receipt} alt="Transfer receipt uploaded by the guest" className="max-h-96 rounded-xl border border-line" />
+            </a>
+          </div>
+        )}
+        {visit.payment !== "paid" ? (
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Paid by" className="w-40">
+              <Select value={method} onChange={(e) => setMethod(e.target.value)}>
+                <option value="pos">Card (POS)</option>
+                <option value="transfer">Transfer</option>
+                <option value="cash">Cash</option>
+              </Select>
+            </Field>
+            <Button variant="gold" onClick={() => void act(() => markPaid(visit.id, method))}>
+              <Check className="size-4" /> Mark as paid
+            </Button>
+          </div>
+        ) : null}
+        <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-4">
+          <Button
+            variant="ghost"
+            onClick={() => {
+              if (visit.payment !== "paid" && !window.confirm("This bill isn't marked as paid. Close the table anyway?")) return;
+              void act(() => closeVisit(visit.id)).then(onClose);
+            }}
+          >
+            <X className="size-4" /> Close table for next guests
+          </Button>
+          <Button onClick={onClose}>Done</Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/* ───────── Menu ───────── */
+
+function MenuEditor({ orgId, venue }: { orgId: string; venue: DineVenue }) {
+  const [items, setItems] = useState<DineItem[] | null>(null);
+  const [edit, setEdit] = useState<Partial<DineItem> | null>(null);
+  const load = useCallback(() => listItems(orgId).then(setItems).catch(() => setItems([])), [orgId]);
+  useEffect(() => void load(), [load]);
+  const cats = useMemo(() => [...new Set((items ?? []).map((i) => i.category))], [items]);
+
+  return (
+    <Panel
+      title="Menu"
+      description="Prices here are the prices guests see and pay. Switch an item to sold out and it can't be ordered."
+      action={
+        <Button variant="primary" onClick={() => setEdit({ category: cats[0] || "Drinks", available: true })}>
+          Add item
+        </Button>
+      }
+    >
+      {!items ? (
+        <p className="text-mute">Loading…</p>
+      ) : items.length === 0 ? (
+        <Empty icon={<UtensilsCrossed className="size-6" />} title="No menu items yet">
+          Add drinks, food and anything else guests can order.
+        </Empty>
+      ) : (
+        cats.map((c) => (
+          <div key={c} className="mb-5">
+            <h3 className="mb-2 font-display text-lg">{c}</h3>
+            <ul className="divide-y divide-line rounded-xl border border-line">
+              {items
+                .filter((i) => i.category === c)
+                .map((i) => (
+                  <li key={i.id} className="flex flex-wrap items-center gap-3 p-3">
+                    {i.photo_url ? <img src={i.photo_url} alt="" className="size-12 rounded-lg object-cover" /> : null}
+                    <div className="min-w-40 flex-1">
+                      <b>{i.name}</b>
+                      {i.description ? <p className="text-sm text-mute">{i.description}</p> : null}
+                    </div>
+                    <b>{money(i.price, venue.currency)}</b>
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={i.available}
+                        onChange={async (e) => {
+                          try {
+                            await saveItem({ id: i.id, org_id: orgId, name: i.name, price: i.price, available: e.target.checked });
+                            void load();
+                          } catch (err) {
+                            toast.error(errText(err));
+                          }
+                        }}
+                      />
+                      Available
+                    </label>
+                    <Button size="sm" onClick={() => setEdit(i)}>
+                      Edit
+                    </Button>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        ))
+      )}
+      {edit && (
+        <ItemDialog
+          item={edit}
+          orgId={orgId}
+          cats={cats}
+          currency={venue.currency}
+          onClose={() => setEdit(null)}
+          onSaved={() => {
+            setEdit(null);
+            void load();
+          }}
+        />
+      )}
+    </Panel>
+  );
+}
+
+function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: Partial<DineItem>; orgId: string; cats: string[]; currency: string; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({
+    category: item.category || "",
+    name: item.name || "",
+    description: item.description || "",
+    price: item.price != null ? String(item.price) : "",
+    photo_url: item.photo_url || "",
+    available: item.available ?? true,
+  });
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const price = Math.round(Number(f.price.replace(/[^\d.]/g, "")));
+    if (!f.name.trim() || !Number.isFinite(price)) return toast.error("Add a name and a price.");
+    setBusy(true);
+    try {
+      await saveItem({
+        id: item.id,
+        org_id: orgId,
+        category: f.category.trim() || "Menu",
+        name: f.name.trim(),
+        description: f.description.trim() || null,
+        price,
+        photo_url: f.photo_url.trim() || null,
+        available: f.available,
+      });
+      onSaved();
+    } catch (err) {
+      toast.error(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onClose={onClose} title={item.id ? "Edit item" : "Add item"}>
+      <form onSubmit={submit} className="grid gap-4">
+        <Field label="Section" hint="For example Drinks, Grills, Small chops">
+          <Input list="kd-cats" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} />
+          <datalist id="kd-cats">
+            {cats.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="Name">
+          <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required />
+        </Field>
+        <Field label={`Price (${currency})`}>
+          <Input inputMode="numeric" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} required />
+        </Field>
+        <Field label="Description" optional>
+          <Textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} className="min-h-16" />
+        </Field>
+        <Field label="Photo link" optional hint="Paste a link to a photo of the dish or drink.">
+          <Input value={f.photo_url} onChange={(e) => setF({ ...f, photo_url: e.target.value })} placeholder="https://" />
+        </Field>
+        <Toggle checked={f.available} onChange={(v) => setF({ ...f, available: v })} label="Available to order" />
+        <div className="flex justify-between gap-2">
+          {item.id ? (
+            <Button
+              variant="danger"
+              onClick={async () => {
+                if (!window.confirm(`Delete ${f.name}?`)) return;
+                try {
+                  await deleteItem(item.id!);
+                  onSaved();
+                } catch (err) {
+                  toast.error(errText(err));
+                }
+              }}
+            >
+              <Trash2 className="size-4" /> Delete
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button type="submit" variant="primary" busy={busy}>
+            Save
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/* ───────── Tables & QR ───────── */
+
+function TablesEditor({ orgId, venue }: { orgId: string; venue: DineVenue }) {
+  const [tables, setTables] = useState<DineTable[] | null>(null);
+  const [qrs, setQrs] = useState<Record<string, string>>({});
+  const [count, setCount] = useState("10");
+  const [prefix, setPrefix] = useState("Table");
+  const [single, setSingle] = useState("");
+  const load = useCallback(() => listTables(orgId).then(setTables).catch(() => setTables([])), [orgId]);
+  useEffect(() => void load(), [load]);
+  useEffect(() => {
+    (async () => {
+      const out: Record<string, string> = {};
+      for (const t of tables ?? []) out[t.id] = await toDataURL(tableUrl(t.token), { margin: 1, width: 480, errorCorrectionLevel: "M" });
+      setQrs(out);
+    })();
+  }, [tables]);
+
+  const add = async (names: string[]) => {
+    try {
+      await addTables(orgId, names, tables?.length ?? 0);
+      void load();
+    } catch (e) {
+      toast.error(errText(e));
+    }
+  };
+
+  const print = () => {
+    const w = window.open("", "_blank");
+    if (!w || !tables) return;
+    const cards = tables
+      .filter((t) => t.active)
+      .map(
+        (t) => `<div class="c"><p class="v">${esc(venue.display_name)}</p><img src="${qrs[t.id]}" alt=""><p class="t">${esc(t.name)}</p><p class="s">Scan to see the menu, order and pay</p></div>`,
+      )
+      .join("");
+    w.document.write(`<!doctype html><title>Table cards · ${esc(venue.display_name)}</title><style>
+      body{margin:0;font-family:Georgia,serif;color:#17131f}.g{display:grid;grid-template-columns:repeat(2,1fr);gap:8mm;padding:10mm}
+      .c{border:2px solid ${venue.accent};border-radius:6mm;padding:7mm;text-align:center;break-inside:avoid}
+      .v{margin:0 0 3mm;font-size:16pt;font-weight:700}.c img{width:60mm;height:60mm}.t{margin:3mm 0 1mm;font-size:20pt;font-weight:700}
+      .s{margin:0;font:11pt Arial,sans-serif;color:#555}@media print{.g{padding:0}}</style><div class="g">${cards}</div><script>setTimeout(()=>print(),400)</script>`);
+    w.document.close();
+  };
+
+  return (
+    <Panel
+      title="Tables & QR codes"
+      description="Each table has its own code, so orders arrive with the table's name. Print the cards and put one on each table."
+      action={
+        tables && tables.length > 0 ? (
+          <Button variant="primary" onClick={print}>
+            <Printer className="size-4" /> Print table cards
+          </Button>
+        ) : null
+      }
+    >
+      <div className="mb-5 flex flex-wrap items-end gap-3">
+        <Field label="Add several" className="w-24">
+          <Input inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value.replace(/\D/g, ""))} />
+        </Field>
+        <Field label="Named" className="w-36">
+          <Input value={prefix} onChange={(e) => setPrefix(e.target.value)} />
+        </Field>
+        <Button
+          onClick={() => {
+            const n = Math.min(100, Number(count) || 0);
+            const start = (tables?.length ?? 0) + 1;
+            if (n > 0) void add(Array.from({ length: n }, (_, i) => `${prefix.trim() || "Table"} ${start + i}`));
+          }}
+        >
+          Add {count || 0}
+        </Button>
+        <span className="text-mute">or</span>
+        <Field label="One table with its own name" className="min-w-48 flex-1">
+          <Input value={single} onChange={(e) => setSingle(e.target.value)} placeholder="e.g. VIP 1, Poolside 3" />
+        </Field>
+        <Button
+          onClick={() => {
+            if (single.trim()) void add([single.trim()]);
+            setSingle("");
+          }}
+        >
+          Add
+        </Button>
+      </div>
+      {!tables ? (
+        <p className="text-mute">Loading…</p>
+      ) : (
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {tables.map((t) => (
+            <li key={t.id} className={clsx("rounded-2xl border border-line p-3 text-center", !t.active && "opacity-50")}>
+              {qrs[t.id] ? <img src={qrs[t.id]} alt={`QR code for ${t.name}`} className="mx-auto w-32" /> : <div className="mx-auto size-32 rounded bg-sunk" />}
+              <input
+                className="mt-2 w-full rounded-lg border border-transparent bg-transparent text-center font-semibold hover:border-line focus:border-gold"
+                defaultValue={t.name}
+                aria-label="Table name"
+                onBlur={(e) => e.target.value.trim() && e.target.value !== t.name && void updateTable(t.id, { name: e.target.value.trim() }).then(load)}
+              />
+              <div className="mt-2 flex justify-center gap-1">
+                <a href={tableUrl(t.token)} target="_blank" rel="noreferrer">
+                  <Button size="sm" variant="ghost" aria-label={`Open ${t.name} as a guest`}>
+                    <Eye className="size-4" />
+                  </Button>
+                </a>
+                <Button size="sm" variant="ghost" onClick={() => void updateTable(t.id, { active: !t.active }).then(load)}>
+                  {t.active ? "Hide" : "Show"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`Delete ${t.name}`}
+                  onClick={() => window.confirm(`Delete ${t.name}? Its printed QR code will stop working.`) && void deleteTable(t.id).then(load).catch((e) => toast.error(errText(e)))}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/* ───────── Settings ───────── */
+
+function SettingsForm({ orgId, venue, defaultName, onSaved }: { orgId: string; venue: DineVenue | null; defaultName: string; onSaved: (v: DineVenue) => void }) {
+  const [f, setF] = useState({
+    display_name: venue?.display_name || defaultName,
+    tagline: venue?.tagline || "",
+    welcome: venue?.welcome || "",
+    accent: venue?.accent || "#D4A63A",
+    logo_url: venue?.logo_url || "",
+    cover_url: venue?.cover_url || "",
+    currency: venue?.currency || "₦",
+    require_approval: venue?.require_approval ?? true,
+    require_open_table: venue?.require_open_table ?? false,
+    ask_guest_name: venue?.ask_guest_name ?? true,
+    ask_guest_phone: venue?.ask_guest_phone ?? false,
+    accepting_orders: venue?.accepting_orders ?? true,
+    bank_name: venue?.bank_name || "",
+    account_name: venue?.account_name || "",
+    account_number: venue?.account_number || "",
+  });
+  const [busy, setBusy] = useState(false);
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!f.display_name.trim()) return toast.error("Add the venue's name.");
+    setBusy(true);
+    try {
+      const clean = {
+        ...f,
+        display_name: f.display_name.trim(),
+        tagline: f.tagline.trim() || null,
+        welcome: f.welcome.trim() || null,
+        logo_url: f.logo_url.trim() || null,
+        cover_url: f.cover_url.trim() || null,
+        bank_name: f.bank_name.trim() || null,
+        account_name: f.account_name.trim() || null,
+        account_number: f.account_number.replace(/\s/g, "") || null,
+      };
+      await saveVenue({ org_id: orgId, ...clean });
+      const v = await getVenue(orgId);
+      if (v) onSaved(v);
+      toast.success("Saved");
+    } catch (err) {
+      toast.error(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} className="grid gap-5">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Name guests see">
+          <Input value={f.display_name} onChange={(e) => set("display_name", e.target.value)} required />
+        </Field>
+        <Field label="Short line under the name" optional>
+          <Input value={f.tagline} onChange={(e) => set("tagline", e.target.value)} placeholder="e.g. Drinks · Grills · Good music" />
+        </Field>
+        <Field label="Welcome message" optional className="sm:col-span-2" hint="A short welcome, today's special or happy hour.">
+          <Textarea value={f.welcome} onChange={(e) => set("welcome", e.target.value)} className="min-h-16" />
+        </Field>
+        <Field label="Logo link" optional>
+          <Input value={f.logo_url} onChange={(e) => set("logo_url", e.target.value)} placeholder="https://" />
+        </Field>
+        <Field label="Cover photo link" optional>
+          <Input value={f.cover_url} onChange={(e) => set("cover_url", e.target.value)} placeholder="https://" />
+        </Field>
+        <Field label="Brand colour">
+          <div className="flex items-center gap-2">
+            <input type="color" value={f.accent} onChange={(e) => set("accent", e.target.value)} className="h-11 w-14 rounded-lg border border-line" aria-label="Brand colour" />
+            <Input value={f.accent} onChange={(e) => set("accent", e.target.value)} className="w-32" />
+          </div>
+        </Field>
+        <Field label="Currency symbol">
+          <Input value={f.currency} onChange={(e) => set("currency", e.target.value)} className="w-24" />
+        </Field>
+      </div>
+      <div className="grid gap-3">
+        <h3 className="font-display text-lg">How ordering works</h3>
+        <Toggle checked={f.accepting_orders} onChange={(v) => set("accepting_orders", v)} label="Take orders from tables" description="Turn off to pause table ordering. Guests can still see the menu." />
+        <Toggle checked={f.require_approval} onChange={(v) => set("require_approval", v)} label="Staff accept each new order" description="Safer: stops prank orders. Turn off to send orders straight to preparing." />
+        <Toggle checked={f.require_open_table} onChange={(v) => set("require_open_table", v)} label="A waiter opens the table first" description="Guests can only order after staff open their table on the Live screen." />
+        <Toggle checked={f.ask_guest_name} onChange={(v) => set("ask_guest_name", v)} label="Ask for the guest's first name (optional for them)" />
+        <Toggle checked={f.ask_guest_phone} onChange={(v) => set("ask_guest_phone", v)} label="Ask for a phone number (optional for them)" />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <h3 className="font-display text-lg sm:col-span-3">Bank transfer details</h3>
+        <p className="-mt-3 text-sm text-mute sm:col-span-3">Shown to guests who choose to pay by transfer. Leave empty to hide the transfer option.</p>
+        <Field label="Bank">
+          <Input value={f.bank_name} onChange={(e) => set("bank_name", e.target.value)} />
+        </Field>
+        <Field label="Account name">
+          <Input value={f.account_name} onChange={(e) => set("account_name", e.target.value)} />
+        </Field>
+        <Field label="Account number">
+          <Input inputMode="numeric" value={f.account_number} onChange={(e) => set("account_number", e.target.value)} />
+        </Field>
+      </div>
+      <div>
+        <Button type="submit" variant="primary" busy={busy}>
+          Save settings
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/* ───────── Sales & reviews ───────── */
+
+function Report({ orgId, venue }: { orgId: string; venue: DineVenue }) {
+  const [day, setDay] = useState(() => new Date().toISOString().slice(0, 10));
+  const [data, setData] = useState<{ orders: DineOrder[]; visits: DineVisit[] } | null>(null);
+  const [reviews, setReviews] = useState<DineVisit[]>([]);
+  useEffect(() => {
+    const from = new Date(`${day}T00:00:00`);
+    dayReport(orgId, from.toISOString())
+      .then((d) => {
+        const end = from.getTime() + 86400000;
+        setData({ orders: d.orders.filter((o) => new Date(o.created_at).getTime() < end), visits: d.visits.filter((v) => new Date(v.opened_at).getTime() < end) });
+      })
+      .catch(() => setData({ orders: [], visits: [] }));
+    recentReviews(orgId).then(setReviews).catch(() => setReviews([]));
+  }, [orgId, day]);
+  if (!data) return <p className="text-mute">Loading…</p>;
+  const good = data.orders.filter((o) => o.status !== "rejected");
+  const sales = good.reduce((n, o) => n + o.total, 0);
+  const best = new Map<string, number>();
+  for (const o of good) for (const l of o.items) best.set(l.name, (best.get(l.name) ?? 0) + l.qty);
+  const top = [...best.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const rated = reviews.filter((r) => r.rating);
+  const avg = rated.length ? (rated.reduce((n, r) => n + (r.rating ?? 0), 0) / rated.length).toFixed(1) : "–";
+  return (
+    <div className="grid gap-5">
+      <div className="flex items-end gap-3">
+        <Field label="Day" className="w-48">
+          <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
+        </Field>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-4">
+        <Stat label="Table orders" value={good.length} />
+        <Stat label="Order value" value={money(sales, venue.currency)} />
+        <Stat label="Tables served" value={data.visits.length} />
+        <Stat label="Average rating" value={avg} sub={`${rated.length} recent reviews`} />
+      </div>
+      <Panel title="Best sellers">
+        {top.length === 0 ? (
+          <p className="text-mute">No orders on this day.</p>
+        ) : (
+          <ol className="grid gap-1">
+            {top.map(([name, n]) => (
+              <li key={name} className="flex justify-between">
+                <span>{name}</span>
+                <b>{n}</b>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Panel>
+      <Panel title="Recent reviews">
+        {rated.length === 0 ? (
+          <p className="text-mute">No reviews yet. Guests can rate the service after paying.</p>
+        ) : (
+          <ul className="grid gap-3">
+            {rated.map((r) => (
+              <li key={r.id} className="rounded-xl bg-sunk p-3">
+                <span className="flex items-center gap-1 text-gold-deep" aria-label={`${r.rating} stars`}>
+                  {Array.from({ length: r.rating ?? 0 }, (_, i) => (
+                    <Star key={i} className="size-4 fill-current" />
+                  ))}
+                  <span className="ml-2 text-xs text-mute">{new Date(r.opened_at).toLocaleDateString()}</span>
+                </span>
+                {r.review ? <p className="mt-1">{r.review}</p> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+    </div>
+  );
+}

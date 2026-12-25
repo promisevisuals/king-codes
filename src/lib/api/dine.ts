@@ -1,0 +1,212 @@
+/**
+ * King Codes Dine: guests order from a QR code on their table; staff see orders live on a dashboard.
+ * Staff calls go through RLS (the organisation owner). Guest calls go through security-definer
+ * functions keyed by the table's secret token, so guests can only see their own table.
+ */
+import { rest } from "./core";
+
+export type DineVenue = {
+  org_id: string;
+  display_name: string;
+  tagline: string | null;
+  welcome: string | null;
+  accent: string;
+  logo_url: string | null;
+  cover_url: string | null;
+  currency: string;
+  require_approval: boolean;
+  require_open_table: boolean;
+  ask_guest_name: boolean;
+  ask_guest_phone: boolean;
+  bank_name: string | null;
+  account_name: string | null;
+  account_number: string | null;
+  accepting_orders: boolean;
+};
+export type DineTable = { id: string; org_id: string; name: string; token: string; active: boolean; sort: number };
+export type DineItem = {
+  id: string;
+  org_id: string;
+  category: string;
+  name: string;
+  description: string | null;
+  price: number;
+  photo_url: string | null;
+  available: boolean;
+  sort: number;
+};
+export type OrderLine = { id: string; name: string; price: number; qty: number; note?: string | null };
+export type OrderStatus = "pending" | "accepted" | "preparing" | "served" | "rejected";
+export type DineOrder = {
+  id: string;
+  visit_id: string;
+  table_id: string;
+  items: OrderLine[];
+  total: number;
+  note: string | null;
+  status: OrderStatus;
+  created_at: string;
+  updated_at: string;
+};
+export type Payment = "unpaid" | "pos_requested" | "receipt_uploaded" | "paid";
+export type DineVisit = {
+  id: string;
+  table_id: string;
+  status: "open" | "closed";
+  opened_by_staff: boolean;
+  guest_name: string | null;
+  guest_phone: string | null;
+  payment: Payment;
+  paid_method: string | null;
+  rating: number | null;
+  review: string | null;
+  opened_at: string;
+  closed_at: string | null;
+};
+export type CallKind = "waiter" | "pos" | "receipt" | "cash";
+export type DineCall = { id: string; visit_id: string | null; table_id: string; kind: CallKind; done: boolean; created_at: string };
+
+const q = encodeURIComponent;
+const json = (method: string, body: unknown, prefer?: string): RequestInit => ({
+  method,
+  body: JSON.stringify(body),
+  headers: prefer ? { Prefer: prefer } : undefined,
+});
+
+export const money = (n: number, currency = "₦") => `${currency}${Math.round(n).toLocaleString("en-NG")}`;
+
+/** The address printed on each table's QR code. */
+export function tableUrl(token: string) {
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://kingcodes.promisevisuals.com";
+  return `${origin}/t/${token}`;
+}
+
+/* ───────── Staff (signed in, organisation owner) ───────── */
+
+export async function getVenue(orgId: string) {
+  const rows = await rest<DineVenue[]>(`kc_dine_venues?org_id=eq.${q(orgId)}&select=*`);
+  return rows[0] ?? null;
+}
+export async function saveVenue(v: Partial<DineVenue> & { org_id: string; display_name: string }) {
+  await rest(`kc_dine_venues?on_conflict=org_id`, json("POST", { ...v, updated_at: new Date().toISOString() }, "resolution=merge-duplicates"));
+}
+
+export const listTables = (orgId: string) => rest<DineTable[]>(`kc_dine_tables?org_id=eq.${q(orgId)}&select=*&order=sort.asc,created_at.asc`);
+export async function addTables(orgId: string, names: string[], startSort = 0) {
+  await rest(`kc_dine_tables`, json("POST", names.map((name, i) => ({ org_id: orgId, name, sort: startSort + i }))));
+}
+export const updateTable = (id: string, patch: Partial<Pick<DineTable, "name" | "active" | "sort">>) =>
+  rest(`kc_dine_tables?id=eq.${q(id)}`, json("PATCH", patch));
+export const deleteTable = (id: string) => rest(`kc_dine_tables?id=eq.${q(id)}`, { method: "DELETE" });
+
+export const listItems = (orgId: string) => rest<DineItem[]>(`kc_dine_items?org_id=eq.${q(orgId)}&select=*&order=sort.asc,category.asc,name.asc`);
+export async function saveItem(item: Partial<DineItem> & { org_id: string; name: string; price: number }) {
+  if (item.id) await rest(`kc_dine_items?id=eq.${q(item.id)}`, json("PATCH", item));
+  else await rest(`kc_dine_items`, json("POST", item));
+}
+export const deleteItem = (id: string) => rest(`kc_dine_items?id=eq.${q(id)}`, { method: "DELETE" });
+
+/** Everything the live board needs: open visits, their orders and open calls. */
+export async function liveBoard(orgId: string) {
+  const [visits, calls] = await Promise.all([
+    rest<DineVisit[]>(`kc_dine_visits?org_id=eq.${q(orgId)}&status=eq.open&select=*&order=opened_at.asc`),
+    rest<DineCall[]>(`kc_dine_calls?org_id=eq.${q(orgId)}&done=eq.false&select=*&order=created_at.asc`),
+  ]);
+  const ids = visits.map((v) => v.id);
+  const orders = ids.length
+    ? await rest<DineOrder[]>(`kc_dine_orders?visit_id=in.(${ids.map(q).join(",")})&select=*&order=created_at.asc`)
+    : [];
+  return { visits, orders, calls };
+}
+export const setOrderStatus = (id: string, status: OrderStatus) =>
+  rest(`kc_dine_orders?id=eq.${q(id)}`, json("PATCH", { status, updated_at: new Date().toISOString() }));
+export const finishCall = (id: string) => rest(`kc_dine_calls?id=eq.${q(id)}`, json("PATCH", { done: true }));
+export async function openTable(orgId: string, tableId: string) {
+  await rest(`kc_dine_visits`, json("POST", { org_id: orgId, table_id: tableId, opened_by_staff: true }));
+}
+export async function markPaid(visitId: string, method: string) {
+  await rest(`kc_dine_visits?id=eq.${q(visitId)}`, json("PATCH", { payment: "paid", paid_method: method }));
+  await rest(`kc_dine_calls?visit_id=eq.${q(visitId)}&kind=in.(pos,receipt,cash)`, json("PATCH", { done: true }));
+}
+export async function closeVisit(visitId: string) {
+  await rest(`kc_dine_visits?id=eq.${q(visitId)}`, json("PATCH", { status: "closed", closed_at: new Date().toISOString() }));
+  await rest(`kc_dine_calls?visit_id=eq.${q(visitId)}`, json("PATCH", { done: true }));
+}
+export async function getReceipt(visitId: string) {
+  const rows = await rest<{ receipt_image: string | null }[]>(`kc_dine_visits?id=eq.${q(visitId)}&select=receipt_image`);
+  return rows[0]?.receipt_image ?? null;
+}
+
+/** Today's (or any day's) closed and open visits with their orders, for the summary and reviews. */
+export async function dayReport(orgId: string, fromIso: string) {
+  const [orders, visits] = await Promise.all([
+    rest<DineOrder[]>(`kc_dine_orders?org_id=eq.${q(orgId)}&created_at=gte.${q(fromIso)}&select=*&order=created_at.asc`),
+    rest<DineVisit[]>(`kc_dine_visits?org_id=eq.${q(orgId)}&opened_at=gte.${q(fromIso)}&select=*&order=opened_at.desc`),
+  ]);
+  return { orders, visits };
+}
+export const recentReviews = (orgId: string) =>
+  rest<DineVisit[]>(`kc_dine_visits?org_id=eq.${q(orgId)}&rating=not.is.null&select=*&order=opened_at.desc&limit=30`);
+
+/* ───────── Guests (no sign-in, by table token) ───────── */
+
+export type GuestView = {
+  venue: {
+    name: string;
+    tagline: string | null;
+    welcome: string | null;
+    accent: string;
+    logo_url: string | null;
+    cover_url: string | null;
+    currency: string;
+    accepting: boolean;
+    ask_name: boolean;
+    ask_phone: boolean;
+    needs_open: boolean;
+    bank: { bank: string | null; name: string | null; number: string } | null;
+  };
+  table: { name: string };
+  items: Omit<DineItem, "org_id" | "sort">[];
+  visit: null | {
+    id: string;
+    payment: Payment;
+    opened_by_staff: boolean;
+    rated: boolean;
+    total: number;
+    orders: Pick<DineOrder, "id" | "items" | "total" | "status" | "note" | "created_at">[];
+    open_calls: CallKind[];
+  };
+};
+
+export const guestView = (token: string) => rest<GuestView>(`rpc/kc_dine_guest_view`, json("POST", { p_token: token }));
+export const placeOrder = (token: string, items: { id: string; qty: number; note?: string }[], extra: { note?: string; device?: string; name?: string; phone?: string }) =>
+  rest<{ order_id: string; total: number }>(
+    `rpc/kc_dine_place_order`,
+    json("POST", { p_token: token, p_items: items, p_note: extra.note || null, p_device: extra.device || null, p_name: extra.name || null, p_phone: extra.phone || null }),
+  );
+export const guestCall = (token: string, kind: "waiter" | "pos" | "cash") => rest(`rpc/kc_dine_guest_call`, json("POST", { p_token: token, p_kind: kind }));
+export const uploadReceipt = (token: string, image: string) => rest(`rpc/kc_dine_upload_receipt`, json("POST", { p_token: token, p_image: image }));
+export const rateVisit = (token: string, visitId: string, rating: number, review?: string) =>
+  rest(`rpc/kc_dine_rate`, json("POST", { p_token: token, p_visit: visitId, p_rating: rating, p_review: review || null }));
+
+/** Shrinks a photo of a receipt before sending (long side 1400px, JPEG). */
+export function shrinkImage(file: File, maxSide = 1400, quality = 0.72): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL("image/jpeg", quality));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("That file isn't a picture we can read."));
+    };
+    img.src = url;
+  });
+}

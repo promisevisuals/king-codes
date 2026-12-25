@@ -1,0 +1,657 @@
+/**
+ * Guest page for King Codes Dine: what someone sees after scanning the QR code on their table.
+ * Welcome → menu → cart → order. Then "Your table": live order status, the bill, call a waiter, pay.
+ * No sign-in. The table's secret token in the address is the only key, and the server checks every price.
+ */
+import { createFileRoute } from "@tanstack/react-router";
+import { BellRing, Check, ChevronLeft, Copy, CreditCard, Landmark, Minus, Plus, Receipt, ShoppingBag, Star, Upload, UtensilsCrossed, Wallet, X } from "lucide-react";
+import { type CSSProperties, type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type GuestView, guestCall, guestView, money, placeOrder, rateVisit, shrinkImage, uploadReceipt } from "@/lib/api/dine";
+
+export const Route = createFileRoute("/t/$token")({ component: GuestPage });
+
+type Cart = Record<string, { qty: number; note: string }>;
+const STATUS: Record<string, { label: string; step: number }> = {
+  pending: { label: "Sent. Waiting for the staff to confirm", step: 0 },
+  accepted: { label: "Confirmed", step: 1 },
+  preparing: { label: "Being prepared", step: 2 },
+  served: { label: "Served", step: 3 },
+  rejected: { label: "Not accepted. Please ask a waiter", step: -1 },
+};
+const STEPS = ["Sent", "Confirmed", "Preparing", "Served"];
+
+function deviceId() {
+  try {
+    let id = localStorage.getItem("kc-dine-device");
+    if (!id) {
+      id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      localStorage.setItem("kc-dine-device", id);
+    }
+    return id;
+  } catch {
+    return "";
+  }
+}
+
+function GuestPage() {
+  const { token } = Route.useParams();
+  const [data, setData] = useState<GuestView | null>(null);
+  const [error, setError] = useState("");
+  const [view, setView] = useState<"menu" | "table">("menu");
+  const [cat, setCat] = useState("");
+  const [cart, setCart] = useState<Cart>(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(`kc-dine-cart-${token}`) || "{}") as Cart;
+    } catch {
+      return {};
+    }
+  });
+  const [sheet, setSheet] = useState<"" | "cart" | "pay">("");
+  const [toast, setToast] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const d = await guestView(token);
+      setData(d);
+      setError("");
+      document.title = `${d.venue.name} · ${d.table.name}`;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "This table code isn't working.");
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void load();
+    const t = window.setInterval(() => document.visibilityState === "visible" && void load(), 6000);
+    return () => window.clearInterval(t);
+  }, [load]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(`kc-dine-cart-${token}`, JSON.stringify(cart));
+    } catch {
+      /* private mode */
+    }
+  }, [cart, token]);
+
+  const flash = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(""), 2600);
+  };
+
+  const categories = useMemo(() => {
+    const seen: string[] = [];
+    for (const i of data?.items ?? []) if (!seen.includes(i.category)) seen.push(i.category);
+    return seen;
+  }, [data]);
+
+  if (error && !data) {
+    return (
+      <main className="kd-page kd-center">
+        <div className="kd-card kd-empty">
+          <UtensilsCrossed aria-hidden />
+          <h1>Table code not working</h1>
+          <p>{error}</p>
+          <p className="kd-mute">Please ask a member of staff for help.</p>
+        </div>
+      </main>
+    );
+  }
+  if (!data) {
+    return (
+      <main className="kd-page kd-center">
+        <div className="kd-loading" aria-label="Loading menu" />
+      </main>
+    );
+  }
+
+  const { venue, table, items, visit } = data;
+  const cur = venue.currency;
+  const accentStyle = { "--kd-accent": venue.accent } as CSSProperties;
+  const count = Object.values(cart).reduce((n, l) => n + l.qty, 0);
+  const cartTotal = Object.entries(cart).reduce((n, [id, l]) => n + (items.find((i) => i.id === id)?.price ?? 0) * l.qty, 0);
+  const setQty = (id: string, qty: number) =>
+    setCart((c) => {
+      const next = { ...c };
+      if (qty <= 0) delete next[id];
+      else next[id] = { qty: Math.min(50, qty), note: c[id]?.note ?? "" };
+      return next;
+    });
+  const activeOrders = visit?.orders.filter((o) => o.status !== "served" && o.status !== "rejected").length ?? 0;
+
+  return (
+    <main className="kd-page" style={accentStyle}>
+      <header className="kd-hero" style={venue.cover_url ? { backgroundImage: `linear-gradient(180deg, rgba(10,8,14,.35), rgba(10,8,14,.88)), url(${venue.cover_url})` } : undefined}>
+        <div className="kd-hero-top">
+          {venue.logo_url ? <img src={venue.logo_url} alt="" className="kd-logo" /> : <span className="kd-logo kd-logo-letter">{venue.name.slice(0, 1)}</span>}
+          <span className="kd-table-chip">{table.name}</span>
+        </div>
+        <h1>{venue.name}</h1>
+        {venue.tagline && <p className="kd-tagline">{venue.tagline}</p>}
+        {venue.welcome && <p className="kd-welcome">{venue.welcome}</p>}
+        {!venue.accepting && <p className="kd-closed">Ordering from the table is paused right now. A waiter will take your order.</p>}
+      </header>
+
+      <nav className="kd-tabs" aria-label="Sections">
+        <button type="button" className={view === "menu" ? "is-on" : ""} onClick={() => setView("menu")}>
+          Menu
+        </button>
+        <button type="button" className={view === "table" ? "is-on" : ""} onClick={() => setView("table")}>
+          Your table{visit ? ` · ${money(visit.total, cur)}` : ""}
+          {activeOrders > 0 && <span className="kd-dot" aria-label={`${activeOrders} orders in progress`} />}
+        </button>
+      </nav>
+
+      {view === "menu" ? (
+        <section className="kd-menu">
+          {categories.length > 1 && (
+            <div className="kd-cats" role="tablist">
+              <button type="button" className={!cat ? "is-on" : ""} onClick={() => setCat("")}>
+                All
+              </button>
+              {categories.map((c) => (
+                <button type="button" key={c} className={cat === c ? "is-on" : ""} onClick={() => setCat(c)}>
+                  {c}
+                </button>
+              ))}
+            </div>
+          )}
+          {items.length === 0 && <p className="kd-mute kd-pad">The menu is being updated. Please ask a waiter.</p>}
+          {(cat ? [cat] : categories).map((c) => (
+            <div key={c} className="kd-cat-block">
+              <h2>{c}</h2>
+              <ul className="kd-items">
+                {items
+                  .filter((i) => i.category === c)
+                  .map((i) => {
+                    const qty = cart[i.id]?.qty ?? 0;
+                    return (
+                      <li key={i.id} className={`kd-item${i.available ? "" : " is-out"}`}>
+                        {i.photo_url && <img src={i.photo_url} alt="" className="kd-item-photo" loading="lazy" />}
+                        <div className="kd-item-text">
+                          <strong>{i.name}</strong>
+                          {i.description && <span>{i.description}</span>}
+                          <b className="kd-price">{money(i.price, cur)}</b>
+                        </div>
+                        <div className="kd-item-act">
+                          {!i.available ? (
+                            <span className="kd-out">Sold out</span>
+                          ) : qty === 0 ? (
+                            <button type="button" className="kd-add" disabled={!venue.accepting} onClick={() => setQty(i.id, 1)} aria-label={`Add ${i.name}`}>
+                              <Plus aria-hidden /> Add
+                            </button>
+                          ) : (
+                            <div className="kd-stepper">
+                              <button type="button" onClick={() => setQty(i.id, qty - 1)} aria-label={`One less ${i.name}`}>
+                                <Minus aria-hidden />
+                              </button>
+                              <span aria-live="polite">{qty}</span>
+                              <button type="button" onClick={() => setQty(i.id, qty + 1)} aria-label={`One more ${i.name}`}>
+                                <Plus aria-hidden />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+              </ul>
+            </div>
+          ))}
+        </section>
+      ) : (
+        <TableView data={data} token={token} reload={load} flash={flash} openPay={() => setSheet("pay")} goMenu={() => setView("menu")} />
+      )}
+
+      <div className="kd-actions">
+        <CallButton token={token} kind="waiter" active={visit?.open_calls.includes("waiter") ?? false} reload={load} flash={flash} />
+        {visit && visit.total > 0 && visit.payment !== "paid" && (
+          <button type="button" className="kd-ghost-btn" onClick={() => setSheet("pay")}>
+            <Wallet aria-hidden /> Pay
+          </button>
+        )}
+      </div>
+
+      {count > 0 && view === "menu" && (
+        <button type="button" className="kd-cartbar" onClick={() => setSheet("cart")}>
+          <ShoppingBag aria-hidden />
+          <span>
+            View order · {count} item{count === 1 ? "" : "s"}
+          </span>
+          <b>{money(cartTotal, cur)}</b>
+        </button>
+      )}
+
+      {sheet === "cart" && (
+        <CartSheet
+          data={data}
+          cart={cart}
+          setCart={setCart}
+          setQty={setQty}
+          total={cartTotal}
+          token={token}
+          onClose={() => setSheet("")}
+          onDone={() => {
+            setCart({});
+            setSheet("");
+            setView("table");
+            flash("Order sent to the staff");
+            void load();
+          }}
+        />
+      )}
+      {sheet === "pay" && visit && <PaySheet data={data} token={token} onClose={() => setSheet("")} reload={load} flash={flash} />}
+
+      {toast && (
+        <div className="kd-toast" role="status">
+          <Check aria-hidden /> {toast}
+        </div>
+      )}
+      <footer className="kd-foot">
+        Table ordering by <b>King Codes</b> · a PromiseVisuals app
+      </footer>
+    </main>
+  );
+}
+
+function CallButton({ token, kind, active, reload, flash }: { token: string; kind: "waiter"; active: boolean; reload: () => Promise<void>; flash: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className={`kd-ghost-btn${active ? " is-waiting" : ""}`}
+      disabled={busy || active}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await guestCall(token, kind);
+          flash("A waiter is on the way");
+          await reload();
+        } catch (e) {
+          flash(e instanceof Error ? e.message : "Couldn't reach the staff. Please wave to a waiter.");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <BellRing aria-hidden /> {active ? "Waiter is coming" : "Call a waiter"}
+    </button>
+  );
+}
+
+function CartSheet({
+  data,
+  cart,
+  setCart,
+  setQty,
+  total,
+  token,
+  onClose,
+  onDone,
+}: {
+  data: GuestView;
+  cart: Cart;
+  setCart: (f: (c: Cart) => Cart) => void;
+  setQty: (id: string, q: number) => void;
+  total: number;
+  token: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { venue, items, visit } = data;
+  const [note, setNote] = useState("");
+  const [name, setName] = useState(() => localStorage.getItem("kc-dine-name") || "");
+  const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const lines = Object.entries(cart)
+    .map(([id, l]) => ({ ...l, item: items.find((i) => i.id === id) }))
+    .filter((l) => l.item);
+
+  const send = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr("");
+    try {
+      if (name) localStorage.setItem("kc-dine-name", name);
+      await placeOrder(
+        token,
+        lines.map((l) => ({ id: l.item!.id, qty: l.qty, note: l.note.trim() || undefined })),
+        { note: note.trim(), device: deviceId(), name: name.trim(), phone: phone.trim() },
+      );
+      onDone();
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : "Your order didn't go through. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet title="Your order" onClose={onClose}>
+      <form onSubmit={send} className="kd-cart">
+        <ul className="kd-lines">
+          {lines.map((l) => (
+            <li key={l.item!.id}>
+              <div className="kd-line-top">
+                <strong>{l.item!.name}</strong>
+                <b>{money(l.item!.price * l.qty, venue.currency)}</b>
+              </div>
+              <div className="kd-line-bottom">
+                <div className="kd-stepper kd-stepper-sm">
+                  <button type="button" onClick={() => setQty(l.item!.id, l.qty - 1)} aria-label="One less">
+                    <Minus aria-hidden />
+                  </button>
+                  <span>{l.qty}</span>
+                  <button type="button" onClick={() => setQty(l.item!.id, l.qty + 1)} aria-label="One more">
+                    <Plus aria-hidden />
+                  </button>
+                </div>
+                <input
+                  className="kd-input kd-input-sm"
+                  placeholder="Note, e.g. no ice"
+                  maxLength={120}
+                  value={l.note}
+                  onChange={(e) => setCart((c) => ({ ...c, [l.item!.id]: { ...c[l.item!.id]!, note: e.target.value } }))}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+        <label className="kd-label">
+          Anything else for the staff? <span className="kd-mute">(optional)</span>
+          <textarea className="kd-input" rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        {!visit && venue.ask_name && (
+          <label className="kd-label">
+            Your first name <span className="kd-mute">(optional)</span>
+            <input className="kd-input" maxLength={60} autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+        )}
+        {!visit && venue.ask_phone && (
+          <label className="kd-label">
+            Phone number <span className="kd-mute">(optional)</span>
+            <input className="kd-input" inputMode="tel" maxLength={20} autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </label>
+        )}
+        {err && <p className="kd-err">{err}</p>}
+        <button type="submit" className="kd-primary" disabled={busy || lines.length === 0}>
+          {busy ? "Sending…" : `Send order · ${money(total, venue.currency)}`}
+        </button>
+        <p className="kd-mute kd-small">You pay at the end. Your order goes straight to the staff.</p>
+      </form>
+    </Sheet>
+  );
+}
+
+function TableView({
+  data,
+  token,
+  reload,
+  flash,
+  openPay,
+  goMenu,
+}: {
+  data: GuestView;
+  token: string;
+  reload: () => Promise<void>;
+  flash: (m: string) => void;
+  openPay: () => void;
+  goMenu: () => void;
+}) {
+  const { visit, venue } = data;
+  if (!visit || visit.orders.length === 0) {
+    return (
+      <section className="kd-pad">
+        <div className="kd-card kd-empty">
+          <Receipt aria-hidden />
+          <h2>No orders yet</h2>
+          <p className="kd-mute">{venue.needs_open && !visit ? "Ask a waiter to open your table, then order from the menu." : "Choose from the menu and send your order. It will show here."}</p>
+          <button type="button" className="kd-primary" onClick={goMenu}>
+            See the menu
+          </button>
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section className="kd-pad kd-table-view">
+      {visit.orders
+        .slice()
+        .reverse()
+        .map((o, n) => {
+          const st = STATUS[o.status] ?? STATUS.pending!;
+          return (
+            <article key={o.id} className={`kd-card kd-order is-${o.status}`}>
+              <header>
+                <strong>Order {visit.orders.length - n}</strong>
+                <span className="kd-mute">{new Date(o.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+              </header>
+              {st.step >= 0 ? (
+                <ol className="kd-steps" aria-label={st.label}>
+                  {STEPS.map((s, i) => (
+                    <li key={s} className={i <= st.step ? "is-done" : ""}>
+                      <span>{i < st.step || o.status === "served" ? <Check aria-hidden /> : i + 1}</span>
+                      {s}
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="kd-err">{st.label}</p>
+              )}
+              <ul className="kd-order-lines">
+                {o.items.map((l, i) => (
+                  <li key={i}>
+                    <span>
+                      {l.qty} × {l.name}
+                      {l.note ? <em> · {l.note}</em> : null}
+                    </span>
+                    <span>{money(l.price * l.qty, venue.currency)}</span>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          );
+        })}
+      <div className="kd-card kd-bill">
+        <div>
+          <span>Bill so far</span>
+          <strong>{money(visit.total, venue.currency)}</strong>
+        </div>
+        {visit.payment === "paid" ? (
+          <p className="kd-ok">
+            <Check aria-hidden /> Paid. Thank you!
+          </p>
+        ) : visit.payment === "receipt_uploaded" ? (
+          <p className="kd-mute">Receipt sent. The staff are checking your transfer.</p>
+        ) : visit.payment === "pos_requested" ? (
+          <p className="kd-mute">A waiter is bringing the POS machine.</p>
+        ) : (
+          <button type="button" className="kd-primary" onClick={openPay}>
+            <Wallet aria-hidden /> Ready to pay
+          </button>
+        )}
+      </div>
+      {(visit.payment === "paid" || visit.payment === "receipt_uploaded") && !visit.rated && <RateCard token={token} visitId={visit.id} reload={reload} flash={flash} />}
+    </section>
+  );
+}
+
+function PaySheet({ data, token, onClose, reload, flash }: { data: GuestView; token: string; onClose: () => void; reload: () => Promise<void>; flash: (m: string) => void }) {
+  const { venue, visit } = data;
+  const [mode, setMode] = useState<"" | "transfer">("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [copied, setCopied] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  if (!visit) return null;
+
+  const ask = async (kind: "pos" | "cash") => {
+    setBusy(true);
+    try {
+      await guestCall(token, kind);
+      flash(kind === "pos" ? "A waiter is bringing the POS machine" : "A waiter is coming for payment");
+      await reload();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Please wave to a waiter.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const sendReceipt = async (f: File | undefined) => {
+    if (!f) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await uploadReceipt(token, await shrinkImage(f));
+      flash("Receipt sent. The staff will confirm it.");
+      await reload();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "The receipt didn't upload. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet title={mode ? "Pay by transfer" : "How would you like to pay?"} onClose={onClose} onBack={mode ? () => setMode("") : undefined}>
+      <p className="kd-paytotal">
+        Total <strong>{money(visit.total, venue.currency)}</strong>
+      </p>
+      {!mode ? (
+        <div className="kd-paylist">
+          <button type="button" className="kd-payopt" disabled={busy} onClick={() => void ask("pos")}>
+            <CreditCard aria-hidden />
+            <span>
+              <b>Card (POS)</b>A waiter brings the POS machine to your table
+            </span>
+          </button>
+          {venue.bank && (
+            <button type="button" className="kd-payopt" onClick={() => setMode("transfer")}>
+              <Landmark aria-hidden />
+              <span>
+                <b>Bank transfer</b>Copy the account, pay in your bank app, upload the receipt
+              </span>
+            </button>
+          )}
+          <button type="button" className="kd-payopt" disabled={busy} onClick={() => void ask("cash")}>
+            <Wallet aria-hidden />
+            <span>
+              <b>Cash</b>A waiter comes to collect payment
+            </span>
+          </button>
+        </div>
+      ) : (
+        <div className="kd-transfer">
+          <dl>
+            {venue.bank?.bank && (
+              <>
+                <dt>Bank</dt>
+                <dd>{venue.bank.bank}</dd>
+              </>
+            )}
+            {venue.bank?.name && (
+              <>
+                <dt>Account name</dt>
+                <dd>{venue.bank.name}</dd>
+              </>
+            )}
+            <dt>Account number</dt>
+            <dd className="kd-acct">{venue.bank?.number}</dd>
+          </dl>
+          <button
+            type="button"
+            className="kd-ghost-btn kd-wide"
+            onClick={() => {
+              void navigator.clipboard?.writeText(venue.bank?.number ?? "").then(() => setCopied(true));
+            }}
+          >
+            <Copy aria-hidden /> {copied ? "Copied" : "Copy account number"}
+          </button>
+          <ol className="kd-howto">
+            <li>Open your bank app and send {money(visit.total, venue.currency)}.</li>
+            <li>Take a screenshot or download the receipt.</li>
+            <li>Upload it here. The staff will check it and confirm.</li>
+          </ol>
+          <input ref={file} type="file" accept="image/*" hidden onChange={(e) => void sendReceipt(e.target.files?.[0])} />
+          <button type="button" className="kd-primary" disabled={busy} onClick={() => file.current?.click()}>
+            <Upload aria-hidden /> {busy ? "Uploading…" : "Upload receipt"}
+          </button>
+        </div>
+      )}
+      {err && <p className="kd-err">{err}</p>}
+    </Sheet>
+  );
+}
+
+function RateCard({ token, visitId, reload, flash }: { token: string; visitId: string; reload: () => Promise<void>; flash: (m: string) => void }) {
+  const [stars, setStars] = useState(0);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="kd-card kd-rate">
+      <h2>How was the service?</h2>
+      <div className="kd-stars" role="radiogroup" aria-label="Rating">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button key={n} type="button" role="radio" aria-checked={stars === n} aria-label={`${n} star${n > 1 ? "s" : ""}`} className={n <= stars ? "is-on" : ""} onClick={() => setStars(n)}>
+            <Star aria-hidden />
+          </button>
+        ))}
+      </div>
+      {stars > 0 && (
+        <>
+          <textarea className="kd-input" rows={2} maxLength={600} placeholder="Tell us more (optional)" value={text} onChange={(e) => setText(e.target.value)} />
+          <button
+            type="button"
+            className="kd-primary"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await rateVisit(token, visitId, stars, text);
+                flash("Thank you for your feedback");
+                await reload();
+              } catch {
+                flash("Couldn't send your rating");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Send
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Sheet({ title, children, onClose, onBack }: { title: string; children: ReactNode; onClose: () => void; onBack?: () => void }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  return (
+    <div className="kd-sheet-wrap" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
+      <div className="kd-sheet" onClick={(e) => e.stopPropagation()}>
+        <header>
+          {onBack ? (
+            <button type="button" className="kd-icon-btn" onClick={onBack} aria-label="Back">
+              <ChevronLeft aria-hidden />
+            </button>
+          ) : (
+            <span />
+          )}
+          <h2>{title}</h2>
+          <button type="button" className="kd-icon-btn" onClick={onClose} aria-label="Close">
+            <X aria-hidden />
+          </button>
+        </header>
+        <div className="kd-sheet-body">{children}</div>
+      </div>
+    </div>
+  );
+}
