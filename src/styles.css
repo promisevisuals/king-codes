@@ -630,3 +630,14 @@
 .kk-low { margin: 12px 18px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 12px; background: var(--kk-sunk); border-left: 6px solid var(--kk-warn); font-size: 1rem; }
 .kk-low b { color: var(--kk-warn); }
 .kk-low span { border-radius: 999px; background: var(--kk-card); padding: 3px 10px; font-weight: 700; }
+
+/* Guest: languages, weak network */
+.kd-langs { display: inline-flex; gap: 4px; margin-top: 14px; padding: 4px; border-radius: 999px; background: rgba(255,255,255,.12); }
+.kd-langs button { border: 0; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; background: none; color: rgba(255,255,255,.82); }
+.kd-langs button.is-on { background: #fff; color: #17131f; }
+.kd-offline { margin: 10px 16px 0; padding: 10px 14px; border-radius: 12px; background: #fff4e0; color: #6b4300; font-size: 14px; font-weight: 600; }
+.kd-offline.is-inline { margin: 0 0 10px; }
+.kd-datasaver { margin: 6px 16px 10px; font-size: 13px; color: var(--kd-mute); }
+.kd-datasaver button { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--kd-ink); text-decoration: underline; }
+.kd-item-en { display: block; font-size: 12px; color: var(--kd-mute); margin-top: -2px; }
+.kd-foot { display: grid; justify-items: center; gap: 6px; }

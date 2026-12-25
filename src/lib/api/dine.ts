@@ -3,7 +3,7 @@
  * Staff calls go through RLS (the organisation owner). Guest calls go through security-definer
  * functions keyed by the table's secret token, so guests can only see their own table.
  */
-import { rest } from "./core";
+import { config, getValidSession, rest } from "./core";
 
 export type DineVenue = {
   org_id: string;
@@ -26,6 +26,8 @@ export type DineVenue = {
   serve_alert_min: number;
   station_key: string;
   waiter_key: string;
+  translations?: Record<string, { welcome?: string; tagline?: string }>;
+  guest_langs?: string[];
   bank_changed_at?: string | null;
 };
 export type DineTable = { id: string; org_id: string; name: string; token: string; active: boolean; sort: number };
@@ -43,6 +45,7 @@ export type DineItem = {
   stock?: number | null;
   low_stock_at?: number;
   sold_out_auto?: boolean;
+  translations?: Record<string, { name?: string; description?: string }>;
 };
 export type Station = "kitchen" | "bar";
 export type OrderLine = { id: string; name: string; price: number; qty: number; note?: string | null; unavailable?: boolean };
@@ -237,9 +240,14 @@ export type GuestView = {
     needs_open: boolean;
     serve_min?: number;
     bank: { bank: string | null; name: string | null; number: string } | null;
+    tr?: Record<string, { welcome?: string; tagline?: string }> | null;
+    langs?: string[];
   };
   table: { name: string };
-  items: (Omit<DineItem, "org_id" | "sort" | "stock" | "low_stock_at" | "sold_out_auto"> & { left?: number | null })[];
+  items: (Omit<DineItem, "org_id" | "sort" | "stock" | "low_stock_at" | "sold_out_auto" | "translations"> & {
+    left?: number | null;
+    tr?: Record<string, { name?: string; description?: string }> | null;
+  })[];
   visit: null | {
     id: string;
     payment: Payment;
@@ -366,3 +374,39 @@ export const stockMoves = (orgId: string, sinceIso: string, itemId?: string) =>
   rest<StockMove[]>(
     `kc_dine_stock_log?org_id=eq.${q(orgId)}&created_at=gte.${q(sinceIso)}${itemId ? `&item_id=eq.${q(itemId)}` : ""}&select=id,item_id,change,after,reason,order_id,note,created_at&order=created_at.desc&limit=${itemId ? 60 : 2000}`,
   );
+
+/* ───────── Menu photos (Supabase Storage, public bucket "dine-photos", folder = venue id) ───────── */
+
+/** Shrinks a photo on the phone (max 800px, WebP) and uploads it. Returns the public link. */
+export async function uploadMenuPhoto(orgId: string, file: File): Promise<string> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("That picture couldn't be prepared."))), "image/webp", 0.78);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("That file isn't a picture we can read."));
+    };
+    img.src = url;
+  });
+  const isWebp = blob.type === "image/webp"; // older iPhones make JPEG instead
+  const path = `${orgId}/${crypto.randomUUID()}.${isWebp ? "webp" : "jpg"}`;
+  const { url, key } = config();
+  const session = await getValidSession();
+  if (!session) throw new Error("Sign in again to upload photos.");
+  const res = await fetch(`${url}/storage/v1/object/dine-photos/${path}`, {
+    method: "POST",
+    headers: { apikey: key, Authorization: `Bearer ${session.access_token}`, "Content-Type": blob.type || "image/jpeg", "Cache-Control": "max-age=31536000" },
+    body: blob,
+  });
+  if (!res.ok) throw new Error(res.status === 413 ? "That photo is too big. Try another." : "The photo didn't upload. Please try again.");
+  return `${url}/storage/v1/object/public/dine-photos/${path}`;
+}

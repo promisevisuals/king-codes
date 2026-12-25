@@ -6,7 +6,7 @@
  */
 import { createFileRoute, Link } from "@tanstack/react-router";
 import clsx from "clsx";
-import { AlarmClock, ClipboardList, History, PackagePlus, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
+import { AlarmClock, Camera, ClipboardList, Languages, History, PackagePlus, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
 import { toDataURL } from "qrcode";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -59,6 +59,7 @@ import {
   waiterUrl,
   tableUrl,
   updateTable,
+  uploadMenuPhoto,
 } from "@/lib/api/dine";
 import { useApp } from "@/lib/app-state";
 import { type BoardTheme, type DevicePrefs, loadPrefs, playSound, savePrefs, SOUNDS, type SoundId } from "@/lib/dine-device";
@@ -1438,12 +1439,19 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
     price: item.price != null ? String(item.price) : "",
     photo_url: item.photo_url || "",
     available: item.available ?? true,
+    ha_name: item.translations?.ha?.name ?? "",
+    ha_desc: item.translations?.ha?.description ?? "",
+    pcm_name: item.translations?.pcm?.name ?? "",
+    pcm_desc: item.translations?.pcm?.description ?? "",
     track: item.stock != null,
     stock: item.stock != null ? String(item.stock) : "",
     low: String(item.low_stock_at ?? 5),
     station: (item.station ?? (/(drink|cocktail|beer|wine|spirit|soft|juice|water|whisk|shot|mocktail|smoothie|coffee|tea)/i.test(item.category || "") ? "bar" : "kitchen")) as Station,
   });
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [showLangs, setShowLangs] = useState(!!(f.ha_name || f.pcm_name));
+  const photoInput = useRef<HTMLInputElement>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const price = Math.round(Number(f.price.replace(/[^\d.]/g, "")));
@@ -1462,6 +1470,16 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
         available: f.available,
         station: f.station,
         low_stock_at: low,
+        translations: Object.fromEntries(
+          (
+            [
+              ["ha", f.ha_name, f.ha_desc],
+              ["pcm", f.pcm_name, f.pcm_desc],
+            ] as const
+          )
+            .filter(([, n, d]) => n.trim() || d.trim())
+            .map(([l, n, d]) => [l, { ...(n.trim() ? { name: n.trim() } : {}), ...(d.trim() ? { description: d.trim() } : {}) }]),
+        ),
       });
       // Stock changes go through the server so every change is recorded in the history.
       const want = f.track ? Math.max(0, Math.round(Number(f.stock) || 0)) : null;
@@ -1494,9 +1512,64 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
         <Field label="Description" optional>
           <Textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} className="min-h-16" />
         </Field>
-        <Field label="Photo link" optional hint="Paste a link to a photo of the dish or drink.">
-          <Input value={f.photo_url} onChange={(e) => setF({ ...f, photo_url: e.target.value })} placeholder="https://" />
+        <Field label="Photo" optional hint="Take or choose a photo. It's made small so it loads fast on weak networks.">
+          <div className="flex flex-wrap items-center gap-3">
+            {f.photo_url ? <img src={f.photo_url} alt="" className="size-20 rounded-xl object-cover" /> : <div className="grid size-20 place-items-center rounded-xl bg-sunk text-mute"><Camera className="size-6" /></div>}
+            <div className="flex flex-wrap gap-2">
+              <input
+                ref={photoInput}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setUploading(true);
+                  try {
+                    const link = await uploadMenuPhoto(orgId, file);
+                    setF((x) => ({ ...x, photo_url: link }));
+                  } catch (err) {
+                    toast.error(errText(err));
+                  } finally {
+                    setUploading(false);
+                  }
+                }}
+              />
+              <Button type="button" size="sm" busy={uploading} onClick={() => photoInput.current?.click()}>
+                <Camera className="size-4" /> {f.photo_url ? "Change photo" : "Add photo"}
+              </Button>
+              {f.photo_url && (
+                <Button type="button" size="sm" variant="ghost" onClick={() => setF({ ...f, photo_url: "" })}>
+                  Remove
+                </Button>
+              )}
+            </div>
+          </div>
         </Field>
+        {!showLangs ? (
+          <button type="button" className="flex items-center gap-2 justify-self-start text-sm font-semibold text-gold-deep underline" onClick={() => setShowLangs(true)}>
+            <Languages className="size-4" /> Add the Hausa or Pidgin name (optional)
+          </button>
+        ) : (
+          <div className="grid gap-3 rounded-xl bg-sunk p-3">
+            <p className="text-sm text-mute">Guests who choose Hausa or Pidgin see these names. Leave empty to show the English name.</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Hausa name">
+                <Input value={f.ha_name} onChange={(e) => setF({ ...f, ha_name: e.target.value })} placeholder="e.g. Kaza mai yaji" />
+              </Field>
+              <Field label="Pidgin name">
+                <Input value={f.pcm_name} onChange={(e) => setF({ ...f, pcm_name: e.target.value })} placeholder="e.g. Pepper chicken" />
+              </Field>
+              <Field label="Hausa description" optional>
+                <Input value={f.ha_desc} onChange={(e) => setF({ ...f, ha_desc: e.target.value })} />
+              </Field>
+              <Field label="Pidgin description" optional>
+                <Input value={f.pcm_desc} onChange={(e) => setF({ ...f, pcm_desc: e.target.value })} />
+              </Field>
+            </div>
+          </div>
+        )}
         <Field label="Made by" hint="Orders for this item go to that screen.">
           <Segmented<Station>
             value={f.station}
@@ -1701,6 +1774,9 @@ function SettingsForm({ orgId, venue, defaultName, onSaved }: { orgId: string; v
     ask_guest_name: venue?.ask_guest_name ?? true,
     ask_guest_phone: venue?.ask_guest_phone ?? false,
     accepting_orders: venue?.accepting_orders ?? true,
+    guest_langs: (venue?.guest_langs ?? ["en", "ha", "pcm"]) as string[],
+    welcome_ha: venue?.translations?.ha?.welcome ?? "",
+    welcome_pcm: venue?.translations?.pcm?.welcome ?? "",
     accept_alert_min: venue?.accept_alert_min ?? 3,
     serve_alert_min: venue?.serve_alert_min ?? 20,
     bank_name: venue?.bank_name || "",
@@ -1714,8 +1790,14 @@ function SettingsForm({ orgId, venue, defaultName, onSaved }: { orgId: string; v
     if (!f.display_name.trim()) return toast.error("Add the venue's name.");
     setBusy(true);
     try {
+      const { welcome_ha, welcome_pcm, ...rest } = f;
+      if (rest.guest_langs.length === 0) rest.guest_langs = ["en"];
       const clean = {
-        ...f,
+        ...rest,
+        translations: {
+          ...(welcome_ha.trim() ? { ha: { welcome: welcome_ha.trim() } } : {}),
+          ...(welcome_pcm.trim() ? { pcm: { welcome: welcome_pcm.trim() } } : {}),
+        },
         display_name: f.display_name.trim(),
         tagline: f.tagline.trim() || null,
         welcome: f.welcome.trim() || null,
@@ -1770,6 +1852,43 @@ function SettingsForm({ orgId, venue, defaultName, onSaved }: { orgId: string; v
         <Toggle checked={f.require_open_table} onChange={(v) => set("require_open_table", v)} label="A waiter opens the table first" description="Guests can only order after staff open their table on the Live screen." />
         <Toggle checked={f.ask_guest_name} onChange={(v) => set("ask_guest_name", v)} label="Ask for the guest's first name (optional for them)" />
         <Toggle checked={f.ask_guest_phone} onChange={(v) => set("ask_guest_phone", v)} label="Ask for a phone number (optional for them)" />
+      </div>
+      <div className="grid gap-3">
+        <h3 className="font-display text-lg">Languages on the guest page</h3>
+        <p className="-mt-2 text-sm text-mute">Guests tap their language at the top of the menu. Buttons, order steps and payment are translated. Dish names stay in English unless you add a Hausa or Pidgin name to the item.</p>
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["en", "English"],
+              ["ha", "Hausa"],
+              ["pcm", "Pidgin"],
+            ] as const
+          ).map(([code, label]) => {
+            const on = f.guest_langs.includes(code);
+            return (
+              <button
+                key={code}
+                type="button"
+                aria-pressed={on}
+                className={clsx("rounded-full border px-4 py-2 text-sm font-semibold", on ? "border-gold bg-gold-soft" : "border-line text-mute")}
+                onClick={() => set("guest_langs", on ? f.guest_langs.filter((x) => x !== code) : [...f.guest_langs, code])}
+              >
+                {on ? "✓ " : ""}
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        {f.welcome && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Welcome message in Hausa" optional>
+              <Textarea value={f.welcome_ha} onChange={(e) => set("welcome_ha", e.target.value)} className="min-h-14" />
+            </Field>
+            <Field label="Welcome message in Pidgin" optional>
+              <Textarea value={f.welcome_pcm} onChange={(e) => set("welcome_pcm", e.target.value)} className="min-h-14" />
+            </Field>
+          </div>
+        )}
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <h3 className="font-display text-lg sm:col-span-2">Late order reminders</h3>
