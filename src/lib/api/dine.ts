@@ -22,6 +22,7 @@ export type DineVenue = {
   account_name: string | null;
   account_number: string | null;
   accepting_orders: boolean;
+  bank_changed_at?: string | null;
 };
 export type DineTable = { id: string; org_id: string; name: string; token: string; active: boolean; sort: number };
 export type DineItem = {
@@ -35,7 +36,7 @@ export type DineItem = {
   available: boolean;
   sort: number;
 };
-export type OrderLine = { id: string; name: string; price: number; qty: number; note?: string | null };
+export type OrderLine = { id: string; name: string; price: number; qty: number; note?: string | null; unavailable?: boolean };
 export type OrderStatus = "pending" | "accepted" | "preparing" | "served" | "rejected";
 export type DineOrder = {
   id: string;
@@ -120,6 +121,24 @@ export async function liveBoard(orgId: string) {
 }
 export const setOrderStatus = (id: string, status: OrderStatus) =>
   rest(`kc_dine_orders?id=eq.${q(id)}`, json("PATCH", { status, updated_at: new Date().toISOString() }));
+/**
+ * An item ran out after the guest ordered it: mark that line as finished, take it off the order total,
+ * and (optionally) switch the item to sold out on the menu so nobody else can order it.
+ */
+export async function markLineFinished(order: DineOrder, index: number, alsoSoldOut: boolean) {
+  const items = order.items.map((l, i) => (i === index ? { ...l, unavailable: true } : l));
+  const total = items.reduce((n, l) => n + (l.unavailable ? 0 : l.price * l.qty), 0);
+  const allGone = items.every((l) => l.unavailable);
+  await rest(`kc_dine_orders?id=eq.${q(order.id)}`, json("PATCH", { items, total, ...(allGone ? { status: "rejected" } : {}), updated_at: new Date().toISOString() }));
+  const line = order.items[index];
+  if (alsoSoldOut && line) await rest(`kc_dine_items?id=eq.${q(line.id)}`, json("PATCH", { available: false }));
+}
+/** Gives a table a new secret code. The old printed card stops working at once. */
+export async function resetTableCode(id: string) {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
+  await rest(`kc_dine_tables?id=eq.${q(id)}`, json("PATCH", { token }));
+}
 export const finishCall = (id: string) => rest(`kc_dine_calls?id=eq.${q(id)}`, json("PATCH", { done: true }));
 export async function openTable(orgId: string, tableId: string) {
   await rest(`kc_dine_visits`, json("POST", { org_id: orgId, table_id: tableId, opened_by_staff: true }));

@@ -441,15 +441,20 @@ function TableView({
               )}
               <ul className="kd-order-lines">
                 {o.items.map((l, i) => (
-                  <li key={i}>
+                  <li key={i} className={l.unavailable ? "is-gone" : ""}>
                     <span>
                       {l.qty} × {l.name}
                       {l.note ? <em> · {l.note}</em> : null}
                     </span>
-                    <span>{money(l.price * l.qty, venue.currency)}</span>
+                    <span>{l.unavailable ? "Finished" : money(l.price * l.qty, venue.currency)}</span>
                   </li>
                 ))}
               </ul>
+              {o.items.some((l) => l.unavailable) && (
+                <p className="kd-sorry">
+                  Sorry, {o.items.filter((l) => l.unavailable).map((l) => l.name).join(" and ")} {o.items.filter((l) => l.unavailable).length > 1 ? "have" : "has"} just run out. It has been taken off your bill. You can choose something else from the menu.
+                </p>
+              )}
             </article>
           );
         })}

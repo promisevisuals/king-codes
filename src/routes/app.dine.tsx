@@ -29,11 +29,13 @@ import {
   listItems,
   listTables,
   liveBoard,
+  markLineFinished,
   markPaid,
   money,
   openTable,
   type OrderStatus,
   recentReviews,
+  resetTableCode,
   saveItem,
   saveVenue,
   setOrderStatus,
@@ -278,6 +280,11 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
         </Button>
       </div>
 
+      {venue.bank_changed_at && Date.now() - new Date(venue.bank_changed_at).getTime() < 7 * 86400000 && (
+        <Notice tone="warn">
+          The bank details guests pay into were changed on {new Date(venue.bank_changed_at).toLocaleString()}. If you didn't do this, check Settings now.
+        </Notice>
+      )}
       {board.calls.length > 0 && (
         <Panel title="Needs attention">
           <ul className="grid gap-2">
@@ -314,11 +321,28 @@ function LiveBoard({ orgId, venue }: { orgId: string; venue: DineVenue }) {
                   <span className="rounded-full bg-sunk px-2.5 py-0.5 text-xs font-semibold">{STATUS_LABEL[o.status]}</span>
                 </div>
                 <p className="text-xs text-mute">{new Date(o.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>
-                <ul className="my-2 text-[15px]">
+                <ul className="my-2 grid gap-1 text-[15px]">
                   {o.items.map((l, i) => (
-                    <li key={i}>
-                      <b>{l.qty}×</b> {l.name}
-                      {l.note ? <em className="text-mute"> · {l.note}</em> : null}
+                    <li key={i} className="flex items-start gap-2">
+                      <span className={clsx("flex-1", l.unavailable && "text-mute line-through")}>
+                        <b>{l.qty}×</b> {l.name}
+                        {l.note ? <em className="text-mute"> · {l.note}</em> : null}
+                      </span>
+                      {l.unavailable ? (
+                        <span className="text-xs font-semibold text-danger">Finished</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="rounded-md px-1.5 text-xs font-semibold text-danger hover:bg-danger-soft"
+                          title="This item has run out"
+                          onClick={() => {
+                            if (!window.confirm(`${l.name} has run out? The guest will be told, it comes off their bill, and it will show as sold out on the menu.`)) return;
+                            void act(() => markLineFinished(o, i, true));
+                          }}
+                        >
+                          Finished?
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -428,11 +452,12 @@ function BillDialog({
           {orders.map((o) => (
             <li key={o.id} className={clsx("py-2", o.status === "rejected" && "text-mute line-through")}>
               {o.items.map((l, i) => (
-                <div key={i} className="flex justify-between gap-3">
+                <div key={i} className={clsx("flex justify-between gap-3", l.unavailable && "text-mute line-through")}>
                   <span>
                     {l.qty} × {l.name}
+                    {l.unavailable ? " (finished)" : ""}
                   </span>
-                  <span>{money(l.price * l.qty, currency)}</span>
+                  <span>{money(l.unavailable ? 0 : l.price * l.qty, currency)}</span>
                 </div>
               ))}
               <span className="text-xs text-mute">{STATUS_LABEL[o.status]}</span>
@@ -756,6 +781,14 @@ function TablesEditor({ orgId, venue }: { orgId: string; venue: DineVenue }) {
                     <Eye className="size-4" />
                   </Button>
                 </a>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  title="Make a new code for this table. Use it if a card is copied, stolen or covered with a fake sticker."
+                  onClick={() => window.confirm(`Make a new code for ${t.name}? The old card stops working, so print and place the new one.`) && void resetTableCode(t.id).then(load).catch((e) => toast.error(errText(e)))}
+                >
+                  New code
+                </Button>
                 <Button size="sm" variant="ghost" onClick={() => void updateTable(t.id, { active: !t.active }).then(load)}>
                   {t.active ? "Hide" : "Show"}
                 </Button>
