@@ -552,7 +552,9 @@ function DineAdmin() {
   };
   if (!data) return <Spinner />;
   const pending = data.requests.filter((r) => r.status === "pending");
-  const paying = data.venues.filter((v) => v.effective === "starter" || v.effective === "standard" || v.effective === "premium");
+  // Venues given free time by hand (demos, partners set to far-future dates) aren't income.
+  const free = (v: AdminDine["venues"][number]) => !!v.until && new Date(v.until).getFullYear() >= 2090;
+  const paying = data.venues.filter((v) => (v.effective === "starter" || v.effective === "standard" || v.effective === "premium") && !free(v));
   const monthly = paying.reduce((n, v) => n + (pricing ? pricing[v.effective as "starter" | "standard" | "premium"] : 0), 0);
   return (
     <div className="grid gap-5">
@@ -630,7 +632,7 @@ function DineAdmin() {
                     </span>
                   </td>
                   <td className={clsx("py-2 pr-3 font-semibold", v.effective === "expired" && "text-danger")}>{PLAN_NAMES[v.effective]}</td>
-                  <td className="py-2 pr-3 text-mute">{v.until ? new Date(v.until).toLocaleDateString() : "–"}</td>
+                  <td className="py-2 pr-3 text-mute">{free(v) ? "Free (no end)" : v.until ? new Date(v.until).toLocaleDateString() : "–"}</td>
                   <td className="py-2 pr-3">{v.tables}</td>
                   <td className="py-2 pr-3">{v.orders_30d}</td>
                   <td className="py-2 text-right">
