@@ -15,6 +15,7 @@ import {
   type Plan,
 } from "@/lib/api/account";
 import { naira, useApp } from "@/lib/app-state";
+import { adminDecide, adminDine, type AdminDine, adminSetPlan, type DinePlan, type DinePricing, getPricing, PLAN_NAMES, savePricing } from "@/lib/api/dine";
 import {
   adminCreateSponsor,
   adminDeleteSponsor,
@@ -31,7 +32,7 @@ import {
 
 export const Route = createFileRoute("/app/admin")({ component: AdminPage });
 
-type Section = "overview" | "users" | "payments" | "support" | "sponsors" | "billing";
+type Section = "overview" | "users" | "payments" | "support" | "sponsors" | "billing" | "dine";
 
 function AdminPage() {
   const { isAdmin, ready } = useApp();
@@ -86,6 +87,7 @@ function AdminPage() {
               ["users", "Users"],
               ["payments", `Payments${pending ? ` (${pending})` : ""}`],
               ["support", `Support${openTickets ? ` (${openTickets})` : ""}`],
+              ["dine", "Table ordering"],
               ["sponsors", "Sponsors"],
               ["billing", "Prices & bank"],
             ] as [Section, string][]
@@ -113,6 +115,8 @@ function AdminPage() {
         <Payments data={data} reload={load} />
       ) : section === "support" ? (
         <Support data={data} reload={load} />
+      ) : section === "dine" ? (
+        <DineAdmin />
       ) : section === "sponsors" ? (
         <Sponsors />
       ) : (
@@ -519,5 +523,206 @@ function Sponsors() {
         </Panel>
       ) : null}
     </div>
+  );
+}
+
+/* ───────── Table ordering (King Codes Dine) plans ───────── */
+
+function DineAdmin() {
+  const [data, setData] = useState<AdminDine | null>(null);
+  const [pricing, setPricing] = useState<DinePricing | null>(null);
+  const [edit, setEdit] = useState<{ org_id: string; venue: string; plan: DinePlan; until: string; note: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => {
+    adminDine().then(setData).catch((e) => toast.error(e instanceof Error ? e.message : "Couldn't load"));
+    getPricing().then(setPricing).catch(() => undefined);
+  }, []);
+  useEffect(load, [load]);
+  const act = async (fn: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      toast.success(done);
+      load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "That didn't work");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!data) return <Spinner />;
+  const pending = data.requests.filter((r) => r.status === "pending");
+  const paying = data.venues.filter((v) => v.effective === "starter" || v.effective === "standard" || v.effective === "premium");
+  const monthly = paying.reduce((n, v) => n + (pricing ? pricing[v.effective as "starter" | "standard" | "premium"] : 0), 0);
+  return (
+    <div className="grid gap-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Venues" value={data.venues.length} />
+        <Stat label="On free trial" value={data.venues.filter((v) => v.effective === "trial").length} />
+        <Stat label="Paying" value={paying.length} sub={pricing ? `about ${naira(monthly)} a month` : undefined} />
+        <Stat label="Payments to check" value={pending.length} tone={pending.length ? "danger" : undefined} />
+      </div>
+
+      <Panel title={`Plan payments${pending.length ? ` (${pending.length} to check)` : ""}`} description="Check your bank app for a transfer with this reference and amount, then confirm. Confirming extends the venue's plan.">
+        {data.requests.length === 0 ? (
+          <p className="text-mute">No plan payments yet.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {data.requests.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-3 py-3">
+                <div className="min-w-56 flex-1">
+                  <b>{r.venue}</b> <span className="text-sm text-mute">· {r.owner ?? "owner"}</span>
+                  <p className="text-sm">
+                    {PLAN_NAMES[r.plan]} · {r.months} month{r.months === 1 ? "" : "s"}
+                    {r.setup ? " + setup" : ""} · <b>{naira(r.amount)}</b> · <span className="font-mono">{r.reference}</span>
+                  </p>
+                  <span className="text-xs text-mute">{new Date(r.created_at).toLocaleString()}</span>
+                </div>
+                {r.status === "pending" ? (
+                  <>
+                    <Button size="sm" variant="primary" disabled={busy} onClick={() => window.confirm(`Confirm ${naira(r.amount)} arrived with reference ${r.reference}?`) && void act(() => adminDecide(r.id, true, ""), "Plan switched on")}>
+                      Money arrived
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => {
+                        const note = window.prompt("Why? (the owner sees this)", "We couldn't find this transfer");
+                        if (note !== null) void act(() => adminDecide(r.id, false, note), "Marked as not received");
+                      }}
+                    >
+                      Not received
+                    </Button>
+                  </>
+                ) : (
+                  <span className={clsx("text-sm font-semibold", r.status === "approved" ? "text-ok" : "text-danger")}>{r.status === "approved" ? "Confirmed" : "Not received"}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <Panel title="Venues" description="Set a plan by hand for launch partners, demos or refunds.">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="text-mute">
+              <tr className="border-b border-line">
+                <th className="py-2 pr-3 font-semibold">Venue</th>
+                <th className="py-2 pr-3 font-semibold">Plan</th>
+                <th className="py-2 pr-3 font-semibold">Until</th>
+                <th className="py-2 pr-3 font-semibold">Tables</th>
+                <th className="py-2 pr-3 font-semibold">Orders (30 days)</th>
+                <th className="py-2 font-semibold">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.venues.map((v) => (
+                <tr key={v.org_id} className="border-b border-line last:border-0">
+                  <td className="py-2 pr-3">
+                    <b>{v.venue}</b>
+                    <span className="block text-xs text-mute">
+                      {v.owner}
+                      {v.note ? ` · ${v.note}` : ""}
+                    </span>
+                  </td>
+                  <td className={clsx("py-2 pr-3 font-semibold", v.effective === "expired" && "text-danger")}>{PLAN_NAMES[v.effective]}</td>
+                  <td className="py-2 pr-3 text-mute">{v.until ? new Date(v.until).toLocaleDateString() : "–"}</td>
+                  <td className="py-2 pr-3">{v.tables}</td>
+                  <td className="py-2 pr-3">{v.orders_30d}</td>
+                  <td className="py-2 text-right">
+                    <Button size="sm" variant="ghost" onClick={() => setEdit({ org_id: v.org_id, venue: v.venue, plan: v.plan, until: (v.until ?? new Date(Date.now() + 30 * 86400000).toISOString()).slice(0, 10), note: v.note ?? "" })}>
+                      Change
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {edit && (
+          <form
+            className="mt-4 grid gap-3 rounded-xl bg-sunk p-4 sm:grid-cols-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void act(() => adminSetPlan(edit.org_id, edit.plan, new Date(`${edit.until}T23:59:00`).toISOString(), edit.note), `${edit.venue} updated`).then(() => setEdit(null));
+            }}
+          >
+            <b className="sm:col-span-4">{edit.venue}</b>
+            <Field label="Plan">
+              <Select value={edit.plan} onChange={(e) => setEdit({ ...edit, plan: e.target.value as DinePlan })}>
+                {(["trial", "starter", "standard", "premium"] as const).map((p) => (
+                  <option key={p} value={p}>
+                    {PLAN_NAMES[p]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Until">
+              <Input type="date" value={edit.until} onChange={(e) => setEdit({ ...edit, until: e.target.value })} />
+            </Field>
+            <Field label="Note" optional className="sm:col-span-2">
+              <Input value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} placeholder="e.g. Launch partner: 50% off until June" />
+            </Field>
+            <div className="flex gap-2 sm:col-span-4">
+              <Button type="submit" variant="primary" busy={busy}>
+                Save
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setEdit(null)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        )}
+      </Panel>
+
+      {pricing && <DinePricingForm pricing={pricing} onSaved={load} />}
+    </div>
+  );
+}
+
+function DinePricingForm({ pricing, onSaved }: { pricing: DinePricing; onSaved: () => void }) {
+  const [f, setF] = useState(pricing);
+  const [busy, setBusy] = useState(false);
+  const num = (k: keyof DinePricing, label: string) => (
+    <Field label={label}>
+      <Input inputMode="numeric" value={String(f[k])} onChange={(e) => setF({ ...f, [k]: Number(e.target.value.replace(/\D/g, "")) || 0 })} />
+    </Field>
+  );
+  return (
+    <Panel title="Table ordering prices" description="Per branch, per month. Bank details come from Prices & bank.">
+      <div className="grid gap-4 sm:grid-cols-4">
+        {num("starter", "Starter (₦)")}
+        {num("standard", "Standard (₦)")}
+        {num("premium", "Premium (₦)")}
+        {num("extra_branch", "Extra Premium branch (₦)")}
+        {num("setup_fee", "Setup fee (₦)")}
+        {num("trial_days", "Free trial (days)")}
+        {num("yearly_months_paid", "Yearly: months paid")}
+        {num("grace_days", "Grace after expiry (days)")}
+      </div>
+      <Button
+        className="mt-4"
+        variant="primary"
+        busy={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await savePricing(f);
+            toast.success("Prices saved");
+            onSaved();
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : "Couldn't save");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Save prices
+      </Button>
+    </Panel>
   );
 }

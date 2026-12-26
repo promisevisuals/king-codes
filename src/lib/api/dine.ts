@@ -30,6 +30,9 @@ export type DineVenue = {
   guest_langs?: string[];
   rewards_on?: boolean;
   day_starts?: number;
+  plan?: DinePlan;
+  plan_until?: string | null;
+  plan_note?: string | null;
   timezone?: string;
   summary_on?: boolean;
   summary_time?: string;
@@ -559,3 +562,47 @@ export const updateBrand = (id: string, patch: Partial<Brand>) => rest(`kc_dine_
 export const setVenueBrand = (orgId: string, groupId: string | null) => rest(`kc_dine_venues?org_id=eq.${q(orgId)}`, json("PATCH", { group_id: groupId }));
 export const copyMenu = (fromOrg: string, toOrg: string, updatePrices: boolean) =>
   rest<{ added: number; updated: number }>(`rpc/kc_dine_copy_menu`, json("POST", { p_from: fromOrg, p_to: toOrg, p_update_prices: updatePrices }));
+
+/* ───────── Plans ───────── */
+
+export type DinePlan = "trial" | "starter" | "standard" | "premium";
+export type EffectivePlan = DinePlan | "expired";
+export type DineFeature = "ordering" | "stations" | "stock" | "rewards" | "reports" | "photos" | "waiters_unlimited" | "branches";
+/** Same rules as kc_dine_has on the server (the server always has the final say). */
+export function planHas(plan: EffectivePlan | null | undefined, feature: DineFeature) {
+  if (plan === "trial" || plan === "premium") return true;
+  if (plan === "standard") return feature !== "branches";
+  if (plan === "starter") return feature === "ordering";
+  return false;
+}
+export const PLAN_NAMES: Record<EffectivePlan, string> = { trial: "Free trial", starter: "Starter", standard: "Standard", premium: "Premium", expired: "Ended" };
+export const planNeeded = (f: DineFeature): DinePlan => (f === "branches" ? "premium" : f === "ordering" ? "starter" : "standard");
+export type DinePricing = { starter: number; standard: number; premium: number; extra_branch: number; setup_fee: number; trial_days: number; yearly_months_paid: number; grace_days: number };
+export async function getPricing() {
+  const rows = await rest<DinePricing[]>(`kc_dine_pricing?id=eq.1&select=starter,standard,premium,extra_branch,setup_fee,trial_days,yearly_months_paid,grace_days`);
+  return rows[0] ?? { starter: 15000, standard: 30000, premium: 55000, extra_branch: 25000, setup_fee: 30000, trial_days: 14, yearly_months_paid: 10, grace_days: 3 };
+}
+export const savePricing = (p: Partial<DinePricing>) => rest(`kc_dine_pricing?id=eq.1`, json("PATCH", { ...p, updated_at: new Date().toISOString() }));
+export const effectivePlan = (orgId: string) => rest<EffectivePlan>(`rpc/kc_dine_plan`, json("POST", { p_org: orgId }));
+export type Quote = { monthly: number; paid_months: number; months: number; setup: number; extra_branch: boolean; total: number; reference?: string };
+export const planQuote = (orgId: string, plan: DinePlan, months: number, setup: boolean) =>
+  rest<Quote>(`rpc/kc_dine_quote`, json("POST", { p_org: orgId, p_plan: plan, p_months: months, p_setup: setup }));
+export const requestPlan = (orgId: string, plan: DinePlan, months: number, setup: boolean) =>
+  rest<Quote & { reference: string }>(`rpc/kc_dine_request_plan`, json("POST", { p_org: orgId, p_plan: plan, p_months: months, p_setup: setup }));
+export type PlanRequest = { id: string; plan: DinePlan; months: number; amount: number; reference: string; status: "pending" | "approved" | "rejected"; admin_note: string | null; created_at: string };
+export const myPlanRequests = (orgId: string) =>
+  rest<PlanRequest[]>(`kc_dine_plan_requests?org_id=eq.${q(orgId)}&select=id,plan,months,amount,reference,status,admin_note,created_at&order=created_at.desc&limit=10`);
+/** New venue for table ordering (its own 14-day trial; no King Codes Business needed). */
+export async function createDineVenueOrg(name: string) {
+  const rows = await rest<{ id: string; name: string }[]>(`king_codes_organisations?select=id,name`, json("POST", { name, kind: "dine" }, "return=representation"));
+  return rows[0]!;
+}
+// Admin
+export type AdminDine = {
+  requests: { id: string; org_id: string; venue: string; owner: string | null; plan: DinePlan; months: number; amount: number; setup: boolean; reference: string; status: string; created_at: string }[];
+  venues: { org_id: string; venue: string; owner: string | null; plan: DinePlan; effective: EffectivePlan; until: string | null; note: string | null; tables: number; orders_30d: number }[];
+};
+export const adminDine = () => rest<AdminDine>(`rpc/kc_dine_admin_overview`, json("POST", {}));
+export const adminDecide = (id: string, approve: boolean, note: string) => rest(`rpc/kc_dine_admin_decide`, json("POST", { p_request: id, p_approve: approve, p_note: note }));
+export const adminSetPlan = (orgId: string, plan: DinePlan, until: string | null, note: string) =>
+  rest(`rpc/kc_dine_admin_set_plan`, json("POST", { p_org: orgId, p_plan: plan, p_until: until, p_note: note }));

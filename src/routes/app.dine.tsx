@@ -6,12 +6,12 @@
  */
 import { createFileRoute, Link } from "@tanstack/react-router";
 import clsx from "clsx";
-import { AlarmClock, Building2, Cake, Store, Camera, Gift, Search, Sparkles, ClipboardList, Languages, History, PackagePlus, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
+import { AlarmClock, Building2, Crown, Lock, Cake, Store, Camera, Gift, Search, Sparkles, ClipboardList, Languages, History, PackagePlus, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
 import { toDataURL } from "qrcode";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button, Dialog, Empty, Field, Input, Notice, PageHeader, Panel, Segmented, Select, Stat, Textarea, Toggle } from "@/components/ui";
-import { createOrganisation, listOrganisations, type KCOrganisation } from "@/lib/api/business";
+import { listOrganisations, type KCOrganisation } from "@/lib/api/business";
 import {
   addTables,
   closeVisit,
@@ -58,6 +58,21 @@ import {
   waiterUrl,
   tableUrl,
   updateTable,
+  createDineVenueOrg,
+  type DineFeature,
+  type DinePlan,
+  type DinePricing,
+  type EffectivePlan,
+  effectivePlan,
+  getPricing,
+  myPlanRequests,
+  PLAN_NAMES,
+  planHas,
+  planNeeded,
+  type PlanRequest,
+  planQuote,
+  type Quote,
+  requestPlan,
   addManager,
   type BranchManager,
   type BranchOverview,
@@ -97,11 +112,15 @@ import { type BoardTheme, type DevicePrefs, loadPrefs, playSound, savePrefs, SOU
 export const Route = createFileRoute("/app/dine")({ component: DinePage });
 
 const ALL = "__all";
+
+/** The open branch's plan, and a way to open "Choose a plan" from anywhere on the page. */
+const PlanCtx = createContext<{ plan: EffectivePlan | null; openPlans: () => void; isOwner: boolean }>({ plan: null, openPlans: () => undefined, isOwner: true });
+const usePlan = () => useContext(PlanCtx);
 type Tab = "live" | "menu" | "stock" | "rewards" | "tables" | "settings" | "report" | "branches";
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Please try again.");
 
 function DinePage() {
-  const { session, ready, isBusiness, isAdmin, upgrade } = useApp();
+  const { session, ready } = useApp();
   const [orgs, setOrgs] = useState<KCOrganisation[] | null>(null);
   const [orgId, setOrgId] = useState("");
   const [venue, setVenue] = useState<DineVenue | null | undefined>(undefined);
@@ -115,7 +134,14 @@ function DinePage() {
     if (session) myVenues().then(setManaged).catch(() => setManaged([]));
   }, [session]);
   const isManagerOnly = !!managed?.length && managed.every((m) => m.role === "manager");
-  const allowed = isBusiness || isAdmin || !!managed?.some((m) => m.role === "manager");
+  // Table ordering has its own plans with a free trial, so anyone signed in can start.
+  const allowed = !!session;
+  const [plan, setPlan] = useState<EffectivePlan | null>(null);
+  const [pricing, setPricing] = useState<DinePricing | null>(null);
+  const [plansOpen, setPlansOpen] = useState(false);
+  useEffect(() => {
+    void getPricing().then(setPricing).catch(() => undefined);
+  }, []);
   const role = managed?.find((m) => m.org_id === orgId)?.role ?? "owner";
 
   const loadOrgs = useCallback(async () => {
@@ -138,6 +164,8 @@ function DinePage() {
       /* private mode */
     }
     getVenue(orgId).then(setVenue).catch(() => setVenue(null));
+    setPlan(null);
+    effectivePlan(orgId).then(setPlan).catch(() => setPlan(null));
   }, [orgId]);
 
   if (ready && !session) {
@@ -150,18 +178,8 @@ function DinePage() {
       </div>
     );
   }
-  if (ready && session && !allowed) {
-    return (
-      <div>
-        <PageHeader title="Table ordering" description="Guests scan the code on their table, order, call a waiter and pay. You see it all live." />
-        <Empty icon={<UtensilsCrossed className="size-6" />} title="Table ordering is part of the Business plan" action={<Button variant="gold" onClick={() => upgrade("business")}>See the Business plan</Button>}>
-          Give every table its own QR code. Orders, waiter calls and bills arrive on this screen.
-        </Empty>
-      </div>
-    );
-  }
-
   return (
+    <PlanCtx.Provider value={{ plan, openPlans: () => setPlansOpen(true), isOwner: role === "owner" }}>
     <div>
       <PageHeader
         title={orgId === ALL ? "All branches" : venue?.display_name || "Table ordering"}
@@ -198,6 +216,7 @@ function DinePage() {
         </Panel>
       ) : (
         <>
+          <PlanBanner plan={plan} venue={venue} pricing={pricing} isOwner={role === "owner"} onOpen={() => setPlansOpen(true)} />
           <Segmented<Tab>
             value={tab}
             onChange={setTab}
@@ -215,8 +234,9 @@ function DinePage() {
           <div className="mt-5">
             {tab === "live" && <LiveBoard orgId={orgId} venue={venue} />}
             {tab === "menu" && <MenuEditor orgId={orgId} venue={venue} />}
-            {tab === "stock" && <StockPage orgId={orgId} venue={venue} />}
-            {tab === "branches" && role === "owner" && (
+            {tab === "stock" && (planHas(plan, "stock") ? <StockPage orgId={orgId} venue={venue} /> : <Locked feature="stock" />)}
+            {tab === "branches" && role === "owner" && !planHas(plan, "branches") && <Locked feature="branches" />}
+            {tab === "branches" && role === "owner" && planHas(plan, "branches") && (
               <BranchesPage
                 orgId={orgId}
                 orgs={orgs ?? []}
@@ -226,15 +246,15 @@ function DinePage() {
                 onOpen={(id) => setOrgId(id)}
               />
             )}
-            {tab === "rewards" && <RewardsPage orgId={orgId} venue={venue} onSaved={setVenue} />}
+            {tab === "rewards" && (planHas(plan, "rewards") ? <RewardsPage orgId={orgId} venue={venue} onSaved={setVenue} /> : <Locked feature="rewards" />)}
             {tab === "tables" && (
               <div className="grid gap-5">
                 <TablesEditor orgId={orgId} venue={venue} />
                 <WaiterPhones orgId={orgId} venue={venue} onChanged={setVenue} />
-                <StationLinks orgId={orgId} venue={venue} onChanged={setVenue} />
+                {planHas(plan, "stations") ? <StationLinks orgId={orgId} venue={venue} onChanged={setVenue} /> : <Locked feature="stations" />}
               </div>
             )}
-            {tab === "report" && <Report orgId={orgId} venue={venue} />}
+            {tab === "report" && (planHas(plan, "reports") ? <Report orgId={orgId} venue={venue} /> : <Locked feature="reports" />)}
             {tab === "settings" && (
               <Panel title="Venue settings">
                 <SettingsForm orgId={orgId} venue={venue} defaultName={venue.display_name} onSaved={setVenue} ownerOnlyLocked={role !== "owner"} />
@@ -243,7 +263,278 @@ function DinePage() {
           </div>
         </>
       )}
+      {plansOpen && orgId && orgId !== ALL && pricing && (
+        <PlanDialog orgId={orgId} venueName={venue?.display_name ?? ""} current={plan} pricing={pricing} isOwner={role === "owner"} onClose={() => setPlansOpen(false)} />
+      )}
     </div>
+    </PlanCtx.Provider>
+  );
+}
+
+const FEATURE_TEXT: Record<DineFeature, { title: string; body: string }> = {
+  ordering: { title: "Table ordering", body: "Guests order from their table." },
+  stations: { title: "Kitchen and bar screens", body: "Food goes to the kitchen screen, drinks to the bar, with timers and Ready buttons." },
+  stock: { title: "Stock counts", body: "Orders take from stock, items sell out by themselves, and shelf counts show what's missing." },
+  rewards: { title: "Rewards and offers", body: "Points for returning guests, birthday treats and happy-hour offers on the menu." },
+  reports: { title: "Reports and daily summary", body: "Sales by payment, busiest hours, best sellers, waiter speed and the end-of-day summary on your phone." },
+  photos: { title: "Menu photos", body: "Photos of each dish and drink." },
+  waiters_unlimited: { title: "More waiter phones", body: "As many waiter phones as you need." },
+  branches: { title: "Branches", body: "All branches on one screen, branch managers, shared rewards and copying menus." },
+};
+
+function Locked({ feature }: { feature: DineFeature }) {
+  const { openPlans, isOwner } = usePlan();
+  const t = FEATURE_TEXT[feature];
+  const need = planNeeded(feature);
+  return (
+    <Panel title={t.title}>
+      <div className="flex flex-wrap items-center gap-4">
+        <div className="grid size-12 place-items-center rounded-2xl bg-gold-soft">
+          <Lock className="size-5 text-gold-deep" />
+        </div>
+        <div className="min-w-56 flex-1">
+          <p>{t.body}</p>
+          <p className="text-sm text-mute">Included in the {PLAN_NAMES[need]} plan{need === "standard" ? " and Premium" : ""}.</p>
+        </div>
+        {isOwner ? (
+          <Button variant="gold" onClick={openPlans}>
+            <Crown className="size-4" /> See plans
+          </Button>
+        ) : (
+          <span className="text-sm text-mute">Ask the owner to upgrade.</span>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function PlanBanner({ plan, venue, pricing, isOwner, onOpen }: { plan: EffectivePlan | null; venue: DineVenue; pricing: DinePricing | null; isOwner: boolean; onOpen: () => void }) {
+  if (!plan) return null;
+  const until = venue.plan_until ? new Date(venue.plan_until) : null;
+  const days = until ? Math.ceil((until.getTime() - Date.now()) / 86400000) : null;
+  const dateText = until ? until.toLocaleDateString([], { day: "numeric", month: "short", year: until.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined }) : "";
+  const action = isOwner ? (
+    <Button size="sm" variant={plan === "expired" ? "danger" : "gold"} onClick={onOpen}>
+      <Crown className="size-4" /> {plan === "trial" ? "Choose a plan" : plan === "expired" ? "Renew now" : "Plan and payments"}
+    </Button>
+  ) : null;
+  if (plan === "expired") {
+    return (
+      <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl bg-danger-soft p-4">
+        <Lock className="size-5 text-danger" />
+        <p className="flex-1">
+          <b>Table ordering is paused.</b> Guests can still see the menu but can't order, call or pay from the table. {isOwner ? "Renew to switch it back on. Nothing has been deleted." : "Ask the owner to renew."}
+        </p>
+        {action}
+      </div>
+    );
+  }
+  if (plan === "trial") {
+    return (
+      <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl bg-gold-soft p-4">
+        <Crown className="size-5 text-gold-deep" />
+        <p className="flex-1">
+          <b>Free trial{days != null ? `: ${days <= 0 ? "ends today" : `${days} day${days === 1 ? "" : "s"} left`}` : ""}.</b> Everything is unlocked. Plans start at {money(pricing?.starter ?? 15000, venue.currency)} a month, with no commission on orders.
+        </p>
+        {action}
+      </div>
+    );
+  }
+  if (days != null && days <= 7) {
+    return (
+      <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl bg-warn-soft p-4">
+        <Crown className="size-5 text-gold-deep" />
+        <p className="flex-1">
+          <b>{PLAN_NAMES[plan]} plan {days <= 0 ? "ended" : `ends in ${days} day${days === 1 ? "" : "s"}`}</b> ({dateText}). {days <= 0 ? `You have ${pricing?.grace_days ?? 3} extra days before ordering pauses.` : "Renew to keep table ordering running."}
+        </p>
+        {action}
+      </div>
+    );
+  }
+  return (
+    <div className="mb-4 flex flex-wrap items-center justify-end gap-3 text-sm text-mute">
+      <span>
+        <Crown className="mr-1 inline size-4 text-gold-deep" />
+        {PLAN_NAMES[plan]} plan{until ? ` · paid until ${dateText}` : ""}
+      </span>
+      {isOwner && (
+        <button type="button" className="font-semibold text-ink underline" onClick={onOpen}>
+          Plan and payments
+        </button>
+      )}
+    </div>
+  );
+}
+
+const PLAN_FEATURES: Record<"starter" | "standard" | "premium", string[]> = {
+  starter: ["Up to 10 tables", "QR ordering, waiter calls and live screen", "Card, cash and transfer payments", "Bill splitting", "Hausa and Pidgin menus", "3 waiter phones"],
+  standard: ["Up to 30 tables", "Everything in Starter", "Kitchen and bar screens", "Unlimited waiter phones", "Stock counts and missing-stock report", "Rewards, offers and menu photos", "Reports and end-of-day summary"],
+  premium: ["Unlimited tables", "Everything in Standard", "All branches on one screen", "Branch managers", "Shared rewards and copying menus", "Extra branches at a lower price"],
+};
+
+function PlanDialog({ orgId, venueName, current, pricing, isOwner, onClose }: { orgId: string; venueName: string; current: EffectivePlan | null; pricing: DinePricing; isOwner: boolean; onClose: () => void }) {
+  const { prices } = useApp();
+  const [pick, setPick] = useState<"starter" | "standard" | "premium">(current === "starter" || current === "premium" ? current : "standard");
+  const [months, setMonths] = useState(1);
+  const [setup, setSetup] = useState(false);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [sent, setSent] = useState<(Quote & { reference: string }) | null>(null);
+  const [history, setHistory] = useState<PlanRequest[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    myPlanRequests(orgId).then(setHistory).catch(() => setHistory([]));
+  }, [orgId, sent]);
+  useEffect(() => {
+    setQuote(null);
+    planQuote(orgId, pick, months, setup).then(setQuote).catch(() => setQuote(null));
+  }, [orgId, pick, months, setup]);
+  const bankReady = !!(prices.bank_name && prices.account_number);
+  const monthly = (p: "starter" | "standard" | "premium") => pricing[p];
+  const pending = history.filter((h) => h.status === "pending");
+
+  return (
+    <Dialog open onClose={onClose} title={sent ? "Almost done" : `Plans for ${venueName}`} wide>
+      {sent ? (
+        <div className="grid gap-4">
+          <p>
+            Send <b>{money(sent.total)}</b> to the account below. Put <b className="rounded bg-gold-soft px-1.5 font-mono">{sent.reference}</b> in the transfer description so we can match it.
+          </p>
+          <dl className="grid gap-1 rounded-xl bg-sunk p-4">
+            <div className="flex justify-between gap-3">
+              <dt className="text-mute">Bank</dt>
+              <dd className="font-semibold">{prices.bank_name}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-mute">Account name</dt>
+              <dd className="font-semibold">{prices.account_name}</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-mute">Account number</dt>
+              <dd className="font-mono text-lg font-semibold">{prices.account_number}</dd>
+            </div>
+          </dl>
+          <Button onClick={() => void navigator.clipboard?.writeText(prices.account_number ?? "").then(() => toast.success("Account number copied"))}>
+            <Copy className="size-4" /> Copy account number
+          </Button>
+          <Notice tone="ok">Your plan starts as soon as King Codes confirms the money arrived, usually the same day. Table ordering keeps working while you wait.</Notice>
+          <Button variant="primary" onClick={onClose}>
+            Done
+          </Button>
+        </div>
+      ) : (
+        <div className="grid gap-5">
+          {current && (
+            <p className="text-sm text-mute">
+              Current plan: <b className="text-ink">{PLAN_NAMES[current]}</b>. No commission on orders, ever. Prices are per branch.
+            </p>
+          )}
+          <div className="grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="Plan">
+            {(["starter", "standard", "premium"] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                role="radio"
+                aria-checked={pick === p}
+                onClick={() => setPick(p)}
+                className={clsx("relative grid content-start gap-2 rounded-2xl border p-4 text-left", pick === p ? "border-gold ring-2 ring-gold" : "border-line")}
+              >
+                {p === "standard" && <span className="absolute -top-2.5 right-3 rounded-full bg-ink px-2 py-0.5 text-xs font-semibold text-paper">Most venues</span>}
+                <b className="font-display text-xl">{PLAN_NAMES[p]}</b>
+                <span>
+                  <b className="text-2xl">{money(monthly(p))}</b>
+                  <span className="text-sm text-mute"> / month</span>
+                </span>
+                <ul className="grid gap-1 text-sm">
+                  {PLAN_FEATURES[p].map((f) => (
+                    <li key={f} className="flex gap-1.5">
+                      <Check className="mt-0.5 size-3.5 shrink-0 text-ok" />
+                      {f}
+                    </li>
+                  ))}
+                </ul>
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-end gap-4">
+            <Field label="Pay for">
+              <Segmented<string>
+                value={String(months)}
+                onChange={(v) => setMonths(Number(v))}
+                options={[
+                  { value: "1", label: "1 month" },
+                  { value: "3", label: "3 months" },
+                  { value: "6", label: "6 months" },
+                  { value: "12", label: `1 year (${12 - pricing.yearly_months_paid} free)` },
+                ]}
+              />
+            </Field>
+            <Toggle
+              checked={setup || months === 12}
+              onChange={setSetup}
+              label={`Set it up for me (${months === 12 ? "free with a year" : money(pricing.setup_fee)})`}
+              description="We enter your menu, print and laminate your table cards and train your staff."
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-sunk p-4">
+            <div>
+              <span className="text-sm text-mute">Total</span>
+              <b className="block font-display text-3xl">{quote ? money(quote.total) : "…"}</b>
+              {quote && (
+                <span className="text-xs text-mute">
+                  {money(quote.monthly)} × {quote.paid_months} month{quote.paid_months === 1 ? "" : "s"}
+                  {quote.months === 12 ? " (12 months of use)" : ""}
+                  {quote.setup ? ` + ${money(quote.setup)} setup` : ""}
+                  {quote.extra_branch ? " · extra-branch price" : ""}
+                </span>
+              )}
+            </div>
+            {isOwner ? (
+              bankReady ? (
+                <Button
+                  variant="gold"
+                  busy={busy}
+                  disabled={!quote}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      setSent(await requestPlan(orgId, pick, months, setup || months === 12));
+                    } catch (e) {
+                      toast.error(errText(e));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Continue to payment
+                </Button>
+              ) : (
+                <span className="max-w-xs text-sm text-mute">Payment details aren't set up yet. Contact King Codes to start your plan.</span>
+              )
+            ) : (
+              <span className="text-sm text-mute">Only the owner can pay for a plan.</span>
+            )}
+          </div>
+          {history.length > 0 && (
+            <div>
+              <h3 className="mb-2 text-sm font-semibold">Your payments</h3>
+              <ul className="divide-y divide-line rounded-xl border border-line text-sm">
+                {history.map((h) => (
+                  <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                    <span>
+                      {PLAN_NAMES[h.plan]} · {h.months} month{h.months === 1 ? "" : "s"} · {money(h.amount)} · <span className="font-mono">{h.reference}</span>
+                    </span>
+                    <span className={clsx("font-semibold", h.status === "approved" ? "text-ok" : h.status === "rejected" ? "text-danger" : "text-gold-deep")}>
+                      {h.status === "approved" ? "Confirmed" : h.status === "rejected" ? `Not confirmed${h.admin_note ? `: ${h.admin_note}` : ""}` : "Waiting for confirmation"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {pending.length > 0 && <p className="mt-2 text-xs text-mute">We check transfers every day. Questions? Use Help in your King Codes account.</p>}
+            </div>
+          )}
+        </div>
+      )}
+    </Dialog>
   );
 }
 
@@ -251,7 +542,10 @@ function CreateVenue({ onCreated, title }: { onCreated: (id: string) => Promise<
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   return (
-    <Panel title={title ?? "Add your venue"} description={title ? "Another location. It gets its own tables, staff, stock and bank details." : "The restaurant, lounge, bar or hotel this is for."}>
+    <Panel
+      title={title ?? "Add your venue"}
+      description={title ? "Another location. It gets its own tables, staff, stock and bank details, and its own 14-day free trial." : "The restaurant, lounge, bar or hotel this is for. You get 14 days free with everything unlocked."}
+    >
       <form
         className="flex flex-wrap items-end gap-3"
         onSubmit={async (e) => {
@@ -259,7 +553,7 @@ function CreateVenue({ onCreated, title }: { onCreated: (id: string) => Promise<
           if (!name.trim()) return;
           setBusy(true);
           try {
-            const org = await createOrganisation(name.trim());
+            const org = await createDineVenueOrg(name.trim());
             await onCreated(org.id);
           } catch (err) {
             toast.error(errText(err));
@@ -2216,6 +2510,7 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
   });
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const canPhotos = planHas(usePlan().plan, "photos");
   const [showLangs, setShowLangs] = useState(!!(f.ha_name || f.pcm_name));
   const photoInput = useRef<HTMLInputElement>(null);
   const submit = async (e: FormEvent) => {
@@ -2302,7 +2597,7 @@ function ItemDialog({ item, orgId, cats, currency, onClose, onSaved }: { item: P
                   }
                 }}
               />
-              <Button type="button" size="sm" busy={uploading} onClick={() => photoInput.current?.click()}>
+              <Button type="button" size="sm" busy={uploading} disabled={!canPhotos} title={canPhotos ? undefined : "Menu photos are on the Standard plan"} onClick={() => photoInput.current?.click()}>
                 <Camera className="size-4" /> {f.photo_url ? "Change photo" : "Add photo"}
               </Button>
               {f.photo_url && (
