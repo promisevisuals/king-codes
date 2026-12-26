@@ -44,6 +44,74 @@ const VIBRATE: Record<string, number[]> = {
   test: [200, 100, 200],
 };
 
+/* ───────── Email (Resend) ───────── */
+const SITE = "https://kingcodes.promisevisuals.com";
+const FROM = Deno.env.get("KING_CODES_EMAIL_FROM") || "King Codes <no-reply@beaconhillacademy.com.ng>";
+const ADMIN = Deno.env.get("KING_CODES_ADMIN_EMAIL") || "uchepromiseok@gmail.com";
+const PLAN: Record<string, string> = { starter: "Starter", standard: "Standard", premium: "Premium", trial: "free trial" };
+const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const naira = (n: unknown) => "₦" + Number(n ?? 0).toLocaleString("en-NG");
+const shell = (title: string, body: string, button?: { href: string; label: string }) =>
+  `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:28px;color:#17131f;line-height:1.5">` +
+  `<p style="margin:0 0 4px;color:#9a7417;font-weight:bold">King Codes · Table ordering</p><h2 style="margin:0 0 16px">${title}</h2>${body}` +
+  (button ? `<p style="margin:24px 0"><a href="${button.href}" style="background:#d4a63a;color:#17131f;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold">${button.label}</a></p>` : "") +
+  `<p style="color:#6b6577;font-size:13px;margin-top:28px">King Codes, a PromiseVisuals product.</p></div>`;
+
+async function sendEmail(type: string, d: Record<string, unknown>) {
+  const key = Deno.env.get("RESEND_API_KEY");
+  if (!key) return { sent: false, error: "RESEND_API_KEY missing" };
+  let to = String(d.to ?? "");
+  let subject = "";
+  let html = "";
+  let text = "";
+  const venue = esc(d.venue);
+  const plan = PLAN[String(d.plan)] ?? esc(d.plan);
+  if (type === "plan_request") {
+    to = ADMIN;
+    subject = `Table ordering payment · ${d.venue} · ${naira(d.amount)}`;
+    html = shell(
+      "New plan payment to check",
+      `<p>Check your bank app for this transfer, then confirm it in Admin.</p><p><b>Venue:</b> ${venue}<br><b>Owner:</b> ${esc(d.owner) || "unknown"}<br><b>Plan:</b> ${plan} · ${esc(d.months)} month${d.months === 1 ? "" : "s"}${d.setup ? " + setup" : ""}<br><b>Amount:</b> ${naira(d.amount)}<br><b>Reference:</b> ${esc(d.reference)}<br><b>Sent:</b> ${esc(d.created_at)}</p>`,
+      { href: `${SITE}/app/admin`, label: "Open Admin" },
+    );
+    text = `New plan payment to check\nVenue: ${d.venue}\nOwner: ${d.owner}\nPlan: ${plan}, ${d.months} month(s)${d.setup ? " + setup" : ""}\nAmount: ${naira(d.amount)}\nReference: ${d.reference}\nOpen ${SITE}/app/admin`;
+  } else if (type === "plan_approved") {
+    subject = `Your ${plan} plan is active · ${d.venue}`;
+    html = shell(
+      `Thank you. Your ${plan} plan is active.`,
+      `<p>We received your payment of <b>${naira(d.amount)}</b> (reference ${esc(d.reference)}). Table ordering at <b>${venue}</b> is on the ${plan} plan until <b>${esc(d.until)}</b>.</p>`,
+      { href: `${SITE}/app/dine`, label: "Open table ordering" },
+    );
+    text = `Your ${plan} plan is active at ${d.venue} until ${d.until}. Payment ${naira(d.amount)}, reference ${d.reference}.`;
+  } else if (type === "plan_rejected") {
+    subject = `We couldn't confirm your payment · ${d.venue}`;
+    html = shell(
+      "We couldn't confirm your payment yet",
+      `<p>We couldn't find the transfer of <b>${naira(d.amount)}</b> with reference <b>${esc(d.reference)}</b> for ${venue}.</p>${d.note ? `<p><b>Note from King Codes:</b> ${esc(d.note)}</p>` : ""}<p>If you've paid, reply with your transfer receipt and we'll sort it out.</p>`,
+      { href: `${SITE}/app/dine`, label: "See your plan" },
+    );
+    text = `We couldn't confirm your payment of ${naira(d.amount)} (reference ${d.reference}) for ${d.venue}. ${d.note ?? ""}`;
+  } else if (type === "plan_ending") {
+    const days = Number(d.days ?? 0);
+    const trial = d.plan === "trial";
+    subject = days > 0 ? `Your ${trial ? "free trial" : `${plan} plan`} ends in ${days} day${days === 1 ? "" : "s"} · ${d.venue}` : `Your ${trial ? "free trial" : `${plan} plan`} ends today · ${d.venue}`;
+    html = shell(
+      days > 0 ? `${trial ? "Your free trial" : `Your ${plan} plan`} ends in ${days} day${days === 1 ? "" : "s"}` : `${trial ? "Your free trial" : `Your ${plan} plan`} ends today`,
+      `<p>Table ordering at <b>${venue}</b> ${days > 0 ? `runs until <b>${esc(d.until)}</b>` : "ends today"}. ${trial ? "Choose a plan to keep guests ordering from their tables." : "Renew to keep guests ordering from their tables."} Your menu, tables and reports stay safe either way.</p><p>Plans start at ₦15,000 a month per branch, with no commission on orders.</p>`,
+      { href: `${SITE}/app/dine`, label: trial ? "Choose a plan" : "Renew" },
+    );
+    text = `${subject}. Open ${SITE}/app/dine to ${trial ? "choose a plan" : "renew"}.`;
+  } else return { sent: false, error: "unknown email type" };
+  if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return { sent: false, error: "no recipient" };
+  const r = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ from: FROM, to: [to], subject, html, text, reply_to: ADMIN }),
+  });
+  if (!r.ok) console.error("resend failed", r.status, (await r.text()).slice(0, 300));
+  return { sent: r.ok, status: r.status };
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("ok");
   const url = new URL(req.url);
@@ -53,7 +121,10 @@ Deno.serve(async (req) => {
     if (url.searchParams.get("init") === "1") return Response.json({ ok: !!c.public });
     if (req.headers.get("x-dine-secret") !== c.secret) return new Response("forbidden", { status: 403 });
 
-    const e = (await req.json()) as Event;
+    const e = (await req.json()) as Event & { data?: Record<string, unknown> };
+
+    // Emails (Resend): plan payments for the King Codes admin, plan news and reminders for venue owners.
+    if (e.kind.startsWith("email:")) return Response.json(await sendEmail(e.kind.slice(6), e.data ?? {}));
 
     // Owner / manager phones: end-of-day summary and security alerts.
     if (e.kind.startsWith("owner:")) {
