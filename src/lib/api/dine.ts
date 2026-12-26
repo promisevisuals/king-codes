@@ -30,6 +30,7 @@ export type DineVenue = {
   guest_langs?: string[];
   rewards_on?: boolean;
   day_starts?: number;
+  timezone?: string;
   summary_on?: boolean;
   summary_time?: string;
   earn_per?: number;

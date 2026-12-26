@@ -2377,11 +2377,16 @@ function SettingsForm({ orgId, venue, defaultName, onSaved }: { orgId: string; v
 
 type RangeKey = "today" | "yesterday" | "week" | "month" | "custom";
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/** Date and hour in the venue's own time zone, whatever the viewer's phone or laptop is set to. */
+const ymdIn = (tz: string, d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+const hourIn = (tz: string, d: Date) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(d)) % 24;
+const timeIn = (tz: string, d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" }).format(d);
 
 function Report({ orgId, venue }: { orgId: string; venue: DineVenue }) {
   const cur = venue.currency;
+  const tz = venue.timezone || "Africa/Lagos";
   // Business day: a night that runs past midnight still counts as the day it started.
-  const businessToday = () => ymd(new Date(Date.now() - (venue.day_starts ?? 6) * 3600000));
+  const businessToday = () => ymdIn(tz, new Date(Date.now() - (venue.day_starts ?? 6) * 3600000));
   const urlDay = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("day") : null;
   const [range, setRange] = useState<RangeKey>(urlDay ? "custom" : "today");
   const [from, setFrom] = useState(urlDay ?? businessToday());
@@ -2466,11 +2471,11 @@ function Report({ orgId, venue }: { orgId: string; venue: DineVenue }) {
     const bar = sellers.filter((x) => x.station === "bar").reduce((n, x) => n + x.value, 0);
     // Busy hours (local time of order)
     const hours = Array.from({ length: 24 }, () => 0);
-    for (const o of good) hours[new Date(o.created_at).getHours()]!++;
+    for (const o of good) hours[hourIn(tz, new Date(o.created_at))]!++;
     // Sales by business day
     const byDay = new Map<string, number>();
     for (const o of good) {
-      const d = ymd(new Date(new Date(o.created_at).getTime() - (venue.day_starts ?? 6) * 3600000));
+      const d = ymdIn(tz, new Date(new Date(o.created_at).getTime() - (venue.day_starts ?? 6) * 3600000));
       byDay.set(d, (byDay.get(d) ?? 0) + o.total);
     }
     // Speed
@@ -2507,7 +2512,7 @@ function Report({ orgId, venue }: { orgId: string; venue: DineVenue }) {
       unanswered, rating, ratings: rated.length, missing, pointsUsed, ranOut,
       rejectedValue: rejected.reduce((n, o) => n + o.total, 0),
     };
-  }, [data, venue.day_starts]);
+  }, [data, venue.day_starts, tz]);
 
   const label = days[0] === days[1] ? new Date(`${days[0]}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) : `${new Date(`${days[0]}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short" })} – ${new Date(`${days[1]}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short" })}`;
   const summaryText = r
@@ -2532,7 +2537,7 @@ function Report({ orgId, venue }: { orgId: string; venue: DineVenue }) {
     for (const o of data.orders)
       for (const l of o.items) {
         const d = new Date(o.created_at);
-        rows.push([ymd(d), d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), tableName(o.table_id), l.name, String(l.qty), String(l.price), String(l.unavailable ? 0 : l.qty * l.price), l.unavailable ? "ran out" : o.status]);
+        rows.push([ymdIn(tz, d), timeIn(tz, d), tableName(o.table_id), l.name, String(l.qty), String(l.price), String(l.unavailable ? 0 : l.qty * l.price), l.unavailable ? "ran out" : o.status]);
       }
     const csv = rows.map((row) => row.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n");
     const a = document.createElement("a");
