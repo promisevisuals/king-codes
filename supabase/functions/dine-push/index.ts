@@ -1,6 +1,7 @@
 /**
- * King Codes Dine: sends phone notifications to waiters.
- * Called only by the database (triggers on new calls, new orders and "order ready"), with a secret from the vault.
+ * King Codes Dine: sends phone notifications to waiters and venue owners.
+ * Called only by the database (triggers on new calls, new orders, "order ready", the nightly summary
+ * and bank-detail changes), with a secret from the vault.
  * The notification signing key is created here on first use and kept in the vault; it never leaves the server.
  */
 import webpush from "npm:web-push@3.6.7";
@@ -33,7 +34,7 @@ async function config(): Promise<Config> {
 }
 
 type Waiter = { id: string; tables: string[] | null; notify: Record<string, boolean>; push: webpush.PushSubscription };
-type Event = { org: string; table: string | null; kind: string; title: string; body: string; waiter: string | null };
+type Event = { org: string; table: string | null; kind: string; title: string; body: string; waiter: string | null; url?: string };
 
 // Strong buzz for guests waiting on a person; shorter for kitchen updates.
 const VIBRATE: Record<string, number[]> = {
@@ -53,6 +54,32 @@ Deno.serve(async (req) => {
     if (req.headers.get("x-dine-secret") !== c.secret) return new Response("forbidden", { status: 403 });
 
     const e = (await req.json()) as Event;
+
+    // Owner / manager phones: end-of-day summary and security alerts.
+    if (e.kind.startsWith("owner:")) {
+      const r = await fetch(`${URL_}/rest/v1/kc_dine_owner_devices?select=id,push&org_id=eq.${e.org}`, { headers: H });
+      const devices = (await r.json()) as { id: string; push: webpush.PushSubscription }[];
+      const security = e.kind === "owner:security";
+      let sent = 0;
+      await Promise.all(
+        devices.map(async (d) => {
+          try {
+            await webpush.sendNotification(
+              d.push,
+              JSON.stringify({ title: e.title, body: e.body, url: e.url ?? "/app/dine", tag: `kc-${e.kind}`, vibrate: security ? [400, 150, 400] : [200, 100, 200], urgent: security }),
+              { TTL: 6 * 3600, urgency: security ? "high" : "normal" },
+            );
+            sent++;
+          } catch (err) {
+            const code = (err as { statusCode?: number }).statusCode;
+            if (code === 404 || code === 410) await fetch(`${URL_}/rest/v1/kc_dine_owner_devices?id=eq.${d.id}`, { method: "DELETE", headers: H });
+            else console.error("owner push failed", code, String(err).slice(0, 200));
+          }
+        }),
+      );
+      return Response.json({ sent, of: devices.length });
+    }
+
     const group = e.kind.startsWith("call:") ? "call" : e.kind;
     const q = new URLSearchParams({ select: "id,tables,notify,push", org_id: `eq.${e.org}`, active: "eq.true", push: "not.is.null" });
     if (e.waiter) q.set("id", `eq.${e.waiter}`);

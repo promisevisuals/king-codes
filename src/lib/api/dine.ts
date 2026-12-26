@@ -29,6 +29,9 @@ export type DineVenue = {
   translations?: Record<string, { welcome?: string; tagline?: string }>;
   guest_langs?: string[];
   rewards_on?: boolean;
+  day_starts?: number;
+  summary_on?: boolean;
+  summary_time?: string;
   earn_per?: number;
   point_value?: number;
   min_redeem?: number;
@@ -485,3 +488,35 @@ export async function saveOffer(o: Partial<Offer> & { org_id: string; title: str
   else await rest(`kc_dine_offers`, json("POST", o));
 }
 export const deleteOffer = (id: string) => rest(`kc_dine_offers?id=eq.${q(id)}`, { method: "DELETE" });
+
+/* ───────── Owner reports ───────── */
+
+export const dayWindow = async (orgId: string, day: string) =>
+  (await rest<{ from_ts: string; to_ts: string }[] | { from_ts: string; to_ts: string }>(`rpc/kc_dine_day_window`, json("POST", { p_org: orgId, p_day: day })));
+export type ReportCall = { id: string; table_id: string; kind: CallKind; created_at: string; claimed_by: string | null; claimed_at: string | null };
+export type ReportPayment = { id: string; visit_id: string; amount: number; method: PayMethod; status: string; paid_at: string | null };
+/** Everything the owner report needs for a time window (orders by when they were placed). */
+export async function reportData(orgId: string, fromIso: string, toIso: string) {
+  const range = `created_at=gte.${q(fromIso)}&created_at=lt.${q(toIso)}`;
+  const [orders, visits, calls, stock, items, tables] = await Promise.all([
+    rest<DineOrder[]>(`kc_dine_orders?org_id=eq.${q(orgId)}&${range}&select=id,visit_id,table_id,items,total,note,status,created_at,updated_at,station_done&order=created_at.asc&limit=20000`),
+    rest<DineVisit[]>(`kc_dine_visits?org_id=eq.${q(orgId)}&opened_at=gte.${q(fromIso)}&opened_at=lt.${q(toIso)}&select=${VISIT_COLS}&order=opened_at.asc&limit=20000`),
+    rest<ReportCall[]>(`kc_dine_calls?org_id=eq.${q(orgId)}&${range}&select=id,table_id,kind,created_at,claimed_by,claimed_at&limit=20000`),
+    rest<StockMove[]>(`kc_dine_stock_log?org_id=eq.${q(orgId)}&${range}&reason=eq.count&select=id,item_id,change,after,reason,order_id,note,created_at&limit=5000`),
+    listItems(orgId),
+    listTables(orgId),
+  ]);
+  const ids = visits.map((v) => v.id);
+  const payments: ReportPayment[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const chunk = ids.slice(i, i + 150);
+    payments.push(...(await rest<ReportPayment[]>(`kc_dine_payments?visit_id=in.(${chunk.map(q).join(",")})&status=eq.paid&select=id,visit_id,amount,method,status,paid_at`)));
+  }
+  return { orders, visits, calls, stock, items, tables, payments };
+}
+export type OwnerDevice = { id: string; label: string | null; created_at: string; push: { endpoint: string } };
+export const listOwnerDevices = (orgId: string) => rest<OwnerDevice[]>(`kc_dine_owner_devices?org_id=eq.${q(orgId)}&select=id,label,created_at,push`);
+export const addOwnerDevice = (orgId: string, push: PushSubscriptionJSON, label: string) =>
+  rest(`kc_dine_owner_devices`, json("POST", { org_id: orgId, push, label }, "resolution=ignore-duplicates"));
+export const removeOwnerDevice = (id: string) => rest(`kc_dine_owner_devices?id=eq.${q(id)}`, { method: "DELETE" });
+export const sendTestSummary = (orgId: string) => rest<string>(`rpc/kc_dine_send_test_summary`, json("POST", { p_org: orgId }));

@@ -15,7 +15,6 @@ import { createOrganisation, listOrganisations, type KCOrganisation } from "@/li
 import {
   addTables,
   closeVisit,
-  dayReport,
   deleteItem,
   deleteTable,
   type DineCall,
@@ -59,6 +58,14 @@ import {
   waiterUrl,
   tableUrl,
   updateTable,
+  addOwnerDevice,
+  dayWindow,
+  listOwnerDevices,
+  type OwnerDevice,
+  pushPublicKey,
+  removeOwnerDevice,
+  reportData,
+  sendTestSummary,
   adjustPoints,
   deleteOffer,
   listMembers,
@@ -83,7 +90,10 @@ function DinePage() {
   const [orgs, setOrgs] = useState<KCOrganisation[] | null>(null);
   const [orgId, setOrgId] = useState("");
   const [venue, setVenue] = useState<DineVenue | null | undefined>(undefined);
-  const [tab, setTab] = useState<Tab>("live");
+  const [tab, setTab] = useState<Tab>(() => {
+    const t = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null;
+    return (["live", "menu", "stock", "rewards", "tables", "settings", "report"] as const).includes(t as Tab) ? (t as Tab) : "live";
+  });
   const allowed = isBusiness || isAdmin;
 
   const loadOrgs = useCallback(async () => {
@@ -163,7 +173,7 @@ function DinePage() {
               { value: "stock", label: "Stock" },
               { value: "rewards", label: "Rewards" },
               { value: "tables", label: "Tables, staff & screens" },
-              { value: "report", label: "Sales & reviews" },
+              { value: "report", label: "Reports" },
               { value: "settings", label: "Settings" },
             ]}
           />
@@ -2365,75 +2375,491 @@ function SettingsForm({ orgId, venue, defaultName, onSaved }: { orgId: string; v
 
 /* ───────── Sales & reviews ───────── */
 
+type RangeKey = "today" | "yesterday" | "week" | "month" | "custom";
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
 function Report({ orgId, venue }: { orgId: string; venue: DineVenue }) {
-  const [day, setDay] = useState(() => new Date().toISOString().slice(0, 10));
-  const [data, setData] = useState<{ orders: DineOrder[]; visits: DineVisit[] } | null>(null);
+  const cur = venue.currency;
+  // Business day: a night that runs past midnight still counts as the day it started.
+  const businessToday = () => ymd(new Date(Date.now() - (venue.day_starts ?? 6) * 3600000));
+  const urlDay = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("day") : null;
+  const [range, setRange] = useState<RangeKey>(urlDay ? "custom" : "today");
+  const [from, setFrom] = useState(urlDay ?? businessToday());
+  const [to, setTo] = useState(urlDay ?? businessToday());
+  const [data, setData] = useState<Awaited<ReturnType<typeof reportData>> | null>(null);
   const [reviews, setReviews] = useState<DineVisit[]>([]);
+  const [win, setWin] = useState<{ from: string; to: string } | null>(null);
+
+  const days = useMemo(() => {
+    const t = businessToday();
+    const back = (n: number) => ymd(new Date(new Date(`${t}T12:00:00`).getTime() - n * 86400000));
+    if (range === "today") return [t, t];
+    if (range === "yesterday") return [back(1), back(1)];
+    if (range === "week") return [back(6), t];
+    if (range === "month") return [`${t.slice(0, 8)}01`, t];
+    return from <= to ? [from, to] : [to, from];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range, from, to, venue.day_starts]);
+
   useEffect(() => {
-    const from = new Date(`${day}T00:00:00`);
-    dayReport(orgId, from.toISOString())
-      .then((d) => {
-        const end = from.getTime() + 86400000;
-        setData({ orders: d.orders.filter((o) => new Date(o.created_at).getTime() < end), visits: d.visits.filter((v) => new Date(v.opened_at).getTime() < end) });
-      })
-      .catch(() => setData({ orders: [], visits: [] }));
+    let alive = true;
+    setData(null);
+    void (async () => {
+      try {
+        const one = (x: unknown) => (Array.isArray(x) ? x[0] : x) as { from_ts: string; to_ts: string };
+        const a = one(await dayWindow(orgId, days[0]!));
+        const b = one(await dayWindow(orgId, days[1]!));
+        const d = await reportData(orgId, a.from_ts, b.to_ts);
+        if (alive) {
+          setWin({ from: a.from_ts, to: b.to_ts });
+          setData(d);
+        }
+      } catch (e) {
+        toast.error(errText(e));
+      }
+    })();
     recentReviews(orgId).then(setReviews).catch(() => setReviews([]));
-  }, [orgId, day]);
-  if (!data) return <p className="text-mute">Loading…</p>;
-  const good = data.orders.filter((o) => o.status !== "rejected");
-  const sales = good.reduce((n, o) => n + o.total, 0);
-  const discounts = data.visits.reduce((n, v) => n + (v.discount ?? 0), 0);
-  const best = new Map<string, number>();
-  for (const o of good) for (const l of o.items) best.set(l.name, (best.get(l.name) ?? 0) + l.qty);
-  const top = [...best.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
-  const rated = reviews.filter((r) => r.rating);
-  const avg = rated.length ? (rated.reduce((n, r) => n + (r.rating ?? 0), 0) / rated.length).toFixed(1) : "–";
+    return () => {
+      alive = false;
+    };
+  }, [orgId, days]);
+
+  const r = useMemo(() => {
+    if (!data) return null;
+    const good = data.orders.filter((o) => o.status !== "rejected");
+    const rejected = data.orders.filter((o) => o.status === "rejected");
+    const itemById = new Map(data.items.map((i) => [i.id, i]));
+    const tableName = (id: string) => data.tables.find((t) => t.id === id)?.name ?? "Table";
+    const gross = good.reduce((n, o) => n + o.total, 0);
+    const discounts = data.visits.reduce((n, v) => n + (v.discount ?? 0), 0);
+    const sales = gross - discounts;
+    const billVisits = data.visits.filter((v) => good.some((o) => o.visit_id === v.id));
+    const netOf = (v: DineVisit) => Math.max(0, good.filter((o) => o.visit_id === v.id).reduce((n, o) => n + o.total, 0) - (v.discount ?? 0));
+    // Money in, by how it was paid
+    const byMethod: Record<string, number> = { pos: 0, transfer: 0, cash: 0 };
+    for (const p of data.payments) byMethod[p.method] = (byMethod[p.method] ?? 0) + p.amount;
+    for (const v of billVisits)
+      if (v.payment === "paid" && !data.payments.some((p) => p.visit_id === v.id)) byMethod[v.paid_method && v.paid_method !== "split" ? v.paid_method : "pos"]! += netOf(v);
+    const paidIn = Object.values(byMethod).reduce((n, x) => n + x, 0);
+    const unpaid = billVisits
+      .filter((v) => v.payment !== "paid")
+      .map((v) => ({ v, left: Math.max(0, netOf(v) - (v.paid_amount ?? 0)), table: tableName(v.table_id) }))
+      .filter((x) => x.left > 0);
+    // Items
+    const lines = new Map<string, { name: string; qty: number; value: number; station: string; category: string }>();
+    let ranOut = 0;
+    for (const o of good)
+      for (const l of o.items) {
+        if (l.unavailable) {
+          ranOut++;
+          continue;
+        }
+        const it = itemById.get(l.id);
+        const row = lines.get(l.id) ?? { name: it?.name ?? l.name, qty: 0, value: 0, station: it?.station ?? "kitchen", category: it?.category ?? "" };
+        row.qty += l.qty;
+        row.value += l.qty * l.price;
+        lines.set(l.id, row);
+      }
+    const sellers = [...lines.values()].sort((a, b) => b.value - a.value);
+    const slow = data.items.filter((i) => i.available && !lines.has(i.id)).map((i) => i.name);
+    const kitchen = sellers.filter((x) => x.station !== "bar").reduce((n, x) => n + x.value, 0);
+    const bar = sellers.filter((x) => x.station === "bar").reduce((n, x) => n + x.value, 0);
+    // Busy hours (local time of order)
+    const hours = Array.from({ length: 24 }, () => 0);
+    for (const o of good) hours[new Date(o.created_at).getHours()]!++;
+    // Sales by business day
+    const byDay = new Map<string, number>();
+    for (const o of good) {
+      const d = ymd(new Date(new Date(o.created_at).getTime() - (venue.day_starts ?? 6) * 3600000));
+      byDay.set(d, (byDay.get(d) ?? 0) + o.total);
+    }
+    // Speed
+    const readyMins = good
+      .map((o) => {
+        const times = Object.values(o.station_done ?? {}).filter(Boolean) as string[];
+        if (!times.length) return null;
+        return (Math.max(...times.map((t) => new Date(t).getTime())) - new Date(o.created_at).getTime()) / 60000;
+      })
+      .filter((x): x is number => x !== null && x >= 0 && x < 240);
+    const servedMins = good
+      .filter((o) => o.status === "served")
+      .map((o) => (new Date(o.updated_at).getTime() - new Date(o.created_at).getTime()) / 60000)
+      .filter((x) => x >= 0 && x < 240);
+    const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((n, x) => n + x, 0) / xs.length) : null);
+    // Waiters: how fast they answer calls
+    const staff = new Map<string, { calls: number; mins: number[] }>();
+    for (const c of data.calls)
+      if (c.claimed_by) {
+        const row = staff.get(c.claimed_by) ?? { calls: 0, mins: [] };
+        row.calls++;
+        if (c.claimed_at) row.mins.push((new Date(c.claimed_at).getTime() - new Date(c.created_at).getTime()) / 60000);
+        staff.set(c.claimed_by, row);
+      }
+    const unanswered = data.calls.filter((c) => !c.claimed_by && c.kind === "waiter").length;
+    const rated = data.visits.filter((v) => v.rating);
+    const rating = rated.length ? (rated.reduce((n, v) => n + (v.rating ?? 0), 0) / rated.length).toFixed(1) : null;
+    const missing = data.stock.filter((m) => m.change < 0).reduce((n, m) => n - m.change * (itemById.get(m.item_id)?.price ?? 0), 0);
+    const pointsUsed = data.visits.reduce((n, v) => n + (v.points_discount ?? 0), 0);
+    return {
+      good, rejected, gross, discounts, sales, bills: billVisits.length, avgBill: billVisits.length ? Math.round(sales / billVisits.length) : 0,
+      byMethod, paidIn, unpaid, sellers, slow, kitchen, bar, hours, byDay, ready: avg(readyMins), served: avg(servedMins),
+      staff: [...staff.entries()].map(([name, x]) => ({ name, calls: x.calls, mins: avg(x.mins) })).sort((a, b) => b.calls - a.calls),
+      unanswered, rating, ratings: rated.length, missing, pointsUsed, ranOut,
+      rejectedValue: rejected.reduce((n, o) => n + o.total, 0),
+    };
+  }, [data, venue.day_starts]);
+
+  const label = days[0] === days[1] ? new Date(`${days[0]}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) : `${new Date(`${days[0]}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short" })} – ${new Date(`${days[1]}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short" })}`;
+  const summaryText = r
+    ? [
+        `${venue.display_name} · ${label}`,
+        `Sales: ${money(r.sales, cur)} from ${r.bills} bill${r.bills === 1 ? "" : "s"}${r.bills > 1 ? ` (avg ${money(r.avgBill, cur)})` : ""}`,
+        `POS ${money(r.byMethod.pos ?? 0, cur)} · Transfer ${money(r.byMethod.transfer ?? 0, cur)} · Cash ${money(r.byMethod.cash ?? 0, cur)}`,
+        r.unpaid.length ? `Unpaid: ${money(r.unpaid.reduce((n, x) => n + x.left, 0), cur)} (${r.unpaid.map((x) => x.table).join(", ")})` : "All bills paid",
+        r.discounts ? `Discounts and points: ${money(r.discounts, cur)}` : "",
+        r.sellers[0] ? `Best sellers: ${r.sellers.slice(0, 3).map((x) => `${x.name} (${x.qty})`).join(", ")}` : "",
+        r.rating ? `Rating: ${r.rating}★ from ${r.ratings}` : "",
+        r.missing ? `Missing stock: ${money(r.missing, cur)}` : "",
+        "— King Codes table ordering",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : "";
+  const downloadCsv = () => {
+    if (!data) return;
+    const tableName = (id: string) => data.tables.find((t) => t.id === id)?.name ?? "";
+    const rows = [["Date", "Time", "Table", "Item", "Qty", "Price", "Line total", "Order status"]];
+    for (const o of data.orders)
+      for (const l of o.items) {
+        const d = new Date(o.created_at);
+        rows.push([ymd(d), d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), tableName(o.table_id), l.name, String(l.qty), String(l.price), String(l.unavailable ? 0 : l.qty * l.price), l.unavailable ? "ran out" : o.status]);
+      }
+    const csv = rows.map((row) => row.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" }));
+    a.download = `${venue.display_name.replace(/[^\w]+/g, "-")}-orders-${days[0]}${days[1] !== days[0] ? `-to-${days[1]}` : ""}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const maxHour = r ? Math.max(1, ...r.hours) : 1;
+  const busiest = r ? r.hours.indexOf(Math.max(...r.hours)) : 0;
+  const hourLabel = (h: number) => `${h % 12 || 12}${h < 12 ? "am" : "pm"}`;
+  const dayRows = r ? [...r.byDay.entries()].sort() : [];
+  const maxDay = Math.max(1, ...dayRows.map(([, v]) => v));
+  const rated = reviews.filter((x) => x.rating);
+
   return (
     <div className="grid gap-5">
-      <div className="flex items-end gap-3">
-        <Field label="Day" className="w-48">
-          <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
-        </Field>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-4">
-        <Stat label="Table orders" value={good.length} />
-        <Stat label="Order value" value={money(sales - discounts, venue.currency)} sub={discounts > 0 ? `after ${money(discounts, venue.currency)} in discounts and points` : undefined} />
-        <Stat label="Tables served" value={data.visits.length} />
-        <Stat label="Average rating" value={avg} sub={`${rated.length} recent reviews`} />
-      </div>
-      <Panel title="Best sellers">
-        {top.length === 0 ? (
-          <p className="text-mute">No orders on this day.</p>
-        ) : (
-          <ol className="grid gap-1">
-            {top.map(([name, n]) => (
-              <li key={name} className="flex justify-between">
-                <span>{name}</span>
-                <b>{n}</b>
-              </li>
-            ))}
-          </ol>
+      <div className="flex flex-wrap items-end gap-3">
+        <Segmented<RangeKey>
+          value={range}
+          onChange={setRange}
+          options={[
+            { value: "today", label: "Today" },
+            { value: "yesterday", label: "Yesterday" },
+            { value: "week", label: "7 days" },
+            { value: "month", label: "This month" },
+            { value: "custom", label: "Pick dates" },
+          ]}
+        />
+        {range === "custom" && (
+          <>
+            <Field label="From" className="w-40">
+              <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            </Field>
+            <Field label="To" className="w-40">
+              <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            </Field>
+          </>
         )}
-      </Panel>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <a className={clsx("inline-flex items-center gap-2 rounded-xl bg-[#25D366] px-4 py-2 text-sm font-semibold text-white", !r && "pointer-events-none opacity-50")} href={`https://wa.me/?text=${encodeURIComponent(summaryText)}`} target="_blank" rel="noreferrer">
+            Send on WhatsApp
+          </a>
+          <Button size="sm" disabled={!r} onClick={() => void navigator.clipboard?.writeText(summaryText).then(() => toast.success("Summary copied"))}>
+            <Copy className="size-4" /> Copy
+          </Button>
+          <Button size="sm" variant="ghost" disabled={!data} onClick={downloadCsv}>
+            Download (Excel)
+          </Button>
+        </div>
+      </div>
+      <p className="-mt-3 text-sm text-mute">
+        {label}
+        {win ? ` · business day starts ${hourLabel(venue.day_starts ?? 6)}` : ""}
+      </p>
+
+      {!r ? (
+        <p className="text-mute">Loading…</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat label="Sales" value={money(r.sales, cur)} sub={r.discounts ? `after ${money(r.discounts, cur)} discounts` : undefined} />
+            <Stat label="Bills" value={r.bills} sub={r.bills ? `average ${money(r.avgBill, cur)}` : undefined} />
+            <Stat label="Money in" value={money(r.paidIn, cur)} tone={r.unpaid.length ? undefined : "ok"} />
+            <Stat label="Unpaid" value={money(r.unpaid.reduce((n, x) => n + x.left, 0), cur)} tone={r.unpaid.length ? "danger" : undefined} sub={r.unpaid.length ? `${r.unpaid.length} bill${r.unpaid.length === 1 ? "" : "s"}` : "none"} />
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            <Panel title="Money in by payment" description="Check these against your POS slips, bank app and cash drawer.">
+              <ul className="grid gap-3">
+                {(["pos", "transfer", "cash"] as const).map((m) => (
+                  <li key={m}>
+                    <div className="mb-1 flex justify-between text-sm">
+                      <span>{METHOD_LABEL[m]}</span>
+                      <b>{money(r.byMethod[m] ?? 0, cur)}</b>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-sunk">
+                      <div className="h-full rounded-full bg-gold" style={{ width: `${r.paidIn ? ((r.byMethod[m] ?? 0) / r.paidIn) * 100 : 0}%` }} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {r.unpaid.length > 0 && (
+                <div className="mt-4 rounded-xl bg-danger-soft p-3 text-sm">
+                  <b>Not fully paid:</b> {r.unpaid.map((x) => `${x.table} (${money(x.left, cur)})`).join(", ")}
+                </div>
+              )}
+            </Panel>
+
+            <Panel title="Busiest hours" description={r.good.length ? `Most orders around ${hourLabel(busiest)}.` : "No orders yet."}>
+              <div className="flex h-36 items-end gap-[3px]" role="img" aria-label="Orders by hour of the day">
+                {r.hours.map((n, h) => (
+                  <div key={h} className="flex flex-1 flex-col items-center justify-end gap-1" title={`${hourLabel(h)}: ${n} orders`}>
+                    <div className={clsx("w-full rounded-t", h === busiest && n ? "bg-gold" : "bg-gold/40")} style={{ height: `${(n / maxHour) * 100}%`, minHeight: n ? 3 : 0 }} />
+                  </div>
+                ))}
+              </div>
+              <div className="mt-1 flex justify-between text-[11px] text-mute">
+                <span>12am</span>
+                <span>6am</span>
+                <span>12pm</span>
+                <span>6pm</span>
+                <span>11pm</span>
+              </div>
+            </Panel>
+          </div>
+
+          {dayRows.length > 1 && (
+            <Panel title="Sales by day">
+              <ul className="grid gap-2">
+                {dayRows.map(([d, v]) => (
+                  <li key={d} className="grid grid-cols-[90px_1fr_110px] items-center gap-3 text-sm">
+                    <span className="text-mute">{new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric" })}</span>
+                    <div className="h-3 rounded-full bg-sunk">
+                      <div className="h-full rounded-full bg-gold" style={{ width: `${(v / maxDay) * 100}%` }} />
+                    </div>
+                    <b className="text-right">{money(v, cur)}</b>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            <Panel title="Best sellers" description={r.kitchen + r.bar ? `Kitchen ${money(r.kitchen, cur)} · Bar ${money(r.bar, cur)}` : undefined}>
+              {r.sellers.length === 0 ? (
+                <p className="text-mute">No orders in this period.</p>
+              ) : (
+                <ol className="grid gap-1.5">
+                  {r.sellers.slice(0, 10).map((x, i) => (
+                    <li key={x.name} className="flex items-center gap-3 text-sm">
+                      <span className="w-5 text-mute">{i + 1}</span>
+                      <span className="flex-1">{x.name}</span>
+                      <span className="text-mute">{x.qty}×</span>
+                      <b className="w-24 text-right">{money(x.value, cur)}</b>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {r.slow.length > 0 && r.good.length > 0 && (
+                <p className="mt-4 text-sm text-mute">
+                  <b className="text-ink">Didn't sell:</b> {r.slow.slice(0, 12).join(", ")}
+                  {r.slow.length > 12 ? ` and ${r.slow.length - 12} more` : ""}
+                </p>
+              )}
+            </Panel>
+
+            <Panel title="Service">
+              <dl className="grid grid-cols-2 gap-3">
+                <div className="rounded-xl bg-sunk p-3">
+                  <dt className="text-xs text-mute">Order to ready (kitchen/bar)</dt>
+                  <dd className="font-display text-xl">{r.ready != null ? `${r.ready} min` : "–"}</dd>
+                </div>
+                <div className="rounded-xl bg-sunk p-3">
+                  <dt className="text-xs text-mute">Order to served</dt>
+                  <dd className="font-display text-xl">{r.served != null ? `${r.served} min` : "–"}</dd>
+                </div>
+                <div className="rounded-xl bg-sunk p-3">
+                  <dt className="text-xs text-mute">Rating</dt>
+                  <dd className="font-display text-xl">{r.rating ? `${r.rating}★` : "–"}</dd>
+                  <dd className="text-xs text-mute">{r.ratings} ratings</dd>
+                </div>
+                <div className="rounded-xl bg-sunk p-3">
+                  <dt className="text-xs text-mute">Rejected · ran out</dt>
+                  <dd className="font-display text-xl">
+                    {r.rejected.length} · {r.ranOut}
+                  </dd>
+                  {r.rejectedValue > 0 && <dd className="text-xs text-mute">{money(r.rejectedValue, cur)} rejected</dd>}
+                </div>
+              </dl>
+              {r.staff.length > 0 && (
+                <div className="mt-4">
+                  <h4 className="mb-2 text-sm font-semibold">Waiters answering calls</h4>
+                  <ul className="grid gap-1 text-sm">
+                    {r.staff.map((w) => (
+                      <li key={w.name} className="flex justify-between">
+                        <span>{w.name}</span>
+                        <span>
+                          {w.calls} call{w.calls === 1 ? "" : "s"} · {w.mins != null ? `answers in ${w.mins < 1 ? "under 1" : w.mins} min` : "–"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {r.unanswered > 0 && <p className="mt-2 text-sm text-mute">{r.unanswered} waiter call{r.unanswered === 1 ? " was" : "s were"} handled on the main screen.</p>}
+              {(r.pointsUsed > 0 || r.missing > 0) && (
+                <p className="mt-3 text-sm">
+                  {r.pointsUsed > 0 && <span>Points used: {money(r.pointsUsed, cur)}. </span>}
+                  {r.missing > 0 && <span className="text-danger">Missing stock: {money(r.missing, cur)}.</span>}
+                </p>
+              )}
+            </Panel>
+          </div>
+        </>
+      )}
+
+      <OwnerAlerts orgId={orgId} venue={venue} />
+
       <Panel title="Recent reviews">
         {rated.length === 0 ? (
           <p className="text-mute">No reviews yet. Guests can rate the service after paying.</p>
         ) : (
           <ul className="grid gap-3">
-            {rated.map((r) => (
-              <li key={r.id} className="rounded-xl bg-sunk p-3">
-                <span className="flex items-center gap-1 text-gold-deep" aria-label={`${r.rating} stars`}>
-                  {Array.from({ length: r.rating ?? 0 }, (_, i) => (
+            {rated.map((x) => (
+              <li key={x.id} className="rounded-xl bg-sunk p-3">
+                <span className="flex items-center gap-1 text-gold-deep" aria-label={`${x.rating} stars`}>
+                  {Array.from({ length: x.rating ?? 0 }, (_, i) => (
                     <Star key={i} className="size-4 fill-current" />
                   ))}
-                  <span className="ml-2 text-xs text-mute">{new Date(r.opened_at).toLocaleDateString()}</span>
+                  <span className="ml-2 text-xs text-mute">{new Date(x.opened_at).toLocaleDateString()}</span>
                 </span>
-                {r.review ? <p className="mt-1">{r.review}</p> : null}
+                {x.review ? <p className="mt-1">{x.review}</p> : null}
               </li>
             ))}
           </ul>
         )}
       </Panel>
     </div>
+  );
+}
+
+function b64ToBytes(b64: string) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+/** End-of-day summary on the owner's phone (free push notification), and when the business day starts. */
+function OwnerAlerts({ orgId, venue }: { orgId: string; venue: DineVenue }) {
+  const [devices, setDevices] = useState<OwnerDevice[] | null>(null);
+  const [mine, setMine] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [f, setF] = useState({ summary_on: venue.summary_on ?? true, summary_time: (venue.summary_time ?? "02:30").slice(0, 5), day_starts: String(venue.day_starts ?? 6) });
+  const load = useCallback(() => {
+    listOwnerDevices(orgId).then(setDevices).catch(() => setDevices([]));
+    void navigator.serviceWorker?.getRegistration().then((reg) => reg?.pushManager.getSubscription()).then((sub) => setMine(sub?.endpoint ?? null)).catch(() => setMine(null));
+  }, [orgId]);
+  useEffect(load, [load]);
+  const thisPhoneOn = !!devices?.some((d) => d.push.endpoint === mine);
+  const supported = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+  const turnOn = async () => {
+    setBusy(true);
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") throw new Error("Notifications are blocked for this site. Allow them in your browser settings, then try again.");
+      const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
+      await navigator.serviceWorker.ready;
+      const pub = await pushPublicKey();
+      if (!pub) throw new Error("Alerts aren't ready on the server yet. Try again in a minute.");
+      const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(pub) }));
+      const ua = navigator.userAgent;
+      const label = /iphone|ipad/i.test(ua) ? "iPhone" : /android/i.test(ua) ? "Android phone" : /mac/i.test(ua) ? "Mac" : /windows/i.test(ua) ? "Windows computer" : "This device";
+      await addOwnerDevice(orgId, sub.toJSON(), label);
+      toast.success("Alerts are on for this device");
+      load();
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const saveTimes = async () => {
+    try {
+      await saveVenue({ org_id: orgId, display_name: venue.display_name, summary_on: f.summary_on, summary_time: f.summary_time, day_starts: Math.min(12, Math.max(0, Number(f.day_starts) || 0)) });
+      toast.success("Saved");
+    } catch (e) {
+      toast.error(errText(e));
+    }
+  };
+  return (
+    <Panel title="End-of-day summary on your phone" description="Free. At closing time your phone gets the day's sales, money in by POS, transfer and cash, unpaid bills and best seller. Tap it to see the full report and send it on WhatsApp.">
+      <div className="grid gap-4">
+        {!supported ? (
+          <Notice tone="warn">This browser can't show alerts. Open King Codes in Chrome on your phone, or add it to your Home Screen on iPhone.</Notice>
+        ) : thisPhoneOn ? (
+          <Notice tone="ok">
+            Alerts are on for this device. You'll also get a warning if anyone changes the bank details guests pay into.{" "}
+            <button type="button" className="font-semibold underline" onClick={() => void sendTestSummary(orgId).then(() => toast.success("Sent. It should arrive in a few seconds.")).catch((e) => toast.error(errText(e)))}>
+              Send me today's summary now
+            </button>
+          </Notice>
+        ) : (
+          <div>
+            <Button variant="primary" busy={busy} onClick={() => void turnOn()}>
+              <BellRing className="size-4" /> Turn on alerts on this device
+            </Button>
+          </div>
+        )}
+        {devices && devices.length > 0 && (
+          <ul className="divide-y divide-line rounded-xl border border-line text-sm">
+            {devices.map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-3 p-3">
+                <span>
+                  {d.label ?? "Device"}
+                  {d.push.endpoint === mine ? " (this one)" : ""} · added {new Date(d.created_at).toLocaleDateString()}
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => void removeOwnerDevice(d.id).then(load)}>
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Toggle checked={f.summary_on} onChange={(v) => setF({ ...f, summary_on: v })} label="Send the daily summary" />
+          <Field label="Send it at" hint="After you close. 2:30am counts as the night before.">
+            <Input type="time" value={f.summary_time} onChange={(e) => setF({ ...f, summary_time: e.target.value })} />
+          </Field>
+          <Field label="Business day starts at" hint="Orders after midnight count for the day before, until this hour.">
+            <Select value={f.day_starts} onChange={(e) => setF({ ...f, day_starts: e.target.value })}>
+              {Array.from({ length: 13 }, (_, h) => (
+                <option key={h} value={h}>
+                  {h === 0 ? "Midnight" : `${h}:00 am`}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <div>
+          <Button size="sm" onClick={() => void saveTimes()}>
+            Save times
+          </Button>
+        </div>
+      </div>
+    </Panel>
   );
 }
