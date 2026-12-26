@@ -4,6 +4,7 @@ import { ArrowUpRight, Megaphone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getLiveAds, trackSponsor, type Sponsor } from "@/lib/api/sponsors";
 import { useApp } from "@/lib/app-state";
+import { isPlayApp } from "@/lib/playstore";
 
 /**
  * One sponsored card. Paid plans never see it.
@@ -37,6 +38,8 @@ export function SponsorSlot({ className, showToPaid = false }: { className?: str
 
   const s = state.sponsor;
   if (!s) {
+    // Google Play app: no invitation to buy an advert (booking happens on the website).
+    if (isPlayApp()) return null;
     return (
       <Link
         to="/advertise"
