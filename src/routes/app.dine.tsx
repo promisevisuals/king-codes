@@ -4,6 +4,7 @@
  * The live board refreshes every few seconds, plays this device's chosen sound for anything new,
  * and reminds staff about orders that pass the venue's target times.
  */
+import { usePlayApp } from "@/lib/playstore";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import clsx from "clsx";
 import { AlarmClock, Building2, Crown, Lock, Cake, Store, Camera, Gift, Search, Sparkles, ClipboardList, Languages, History, PackagePlus, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
@@ -284,6 +285,7 @@ const FEATURE_TEXT: Record<DineFeature, { title: string; body: string }> = {
 
 function Locked({ feature }: { feature: DineFeature }) {
   const { openPlans, isOwner } = usePlan();
+  const play = usePlayApp();
   const t = FEATURE_TEXT[feature];
   const need = planNeeded(feature);
   return (
@@ -296,7 +298,7 @@ function Locked({ feature }: { feature: DineFeature }) {
           <p>{t.body}</p>
           <p className="text-sm text-mute">Included in the {PLAN_NAMES[need]} plan{need === "standard" ? " and Premium" : ""}.</p>
         </div>
-        {isOwner ? (
+        {play ? null : isOwner ? (
           <Button variant="gold" onClick={openPlans}>
             <Crown className="size-4" /> See plans
           </Button>
@@ -309,11 +311,13 @@ function Locked({ feature }: { feature: DineFeature }) {
 }
 
 function PlanBanner({ plan, venue, pricing, isOwner, onOpen }: { plan: EffectivePlan | null; venue: DineVenue; pricing: DinePricing | null; isOwner: boolean; onOpen: () => void }) {
+  // Google Play app: plan status only, no prices or payment steps (Google Play rules).
+  const play = usePlayApp();
   if (!plan) return null;
   const until = venue.plan_until ? new Date(venue.plan_until) : null;
   const days = until ? Math.ceil((until.getTime() - Date.now()) / 86400000) : null;
   const dateText = until ? until.toLocaleDateString([], { day: "numeric", month: "short", year: until.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined }) : "";
-  const action = isOwner ? (
+  const action = isOwner && !play ? (
     <Button size="sm" variant={plan === "expired" ? "danger" : "gold"} onClick={onOpen}>
       <Crown className="size-4" /> {plan === "trial" ? "Choose a plan" : plan === "expired" ? "Renew now" : "Plan and payments"}
     </Button>
@@ -323,7 +327,7 @@ function PlanBanner({ plan, venue, pricing, isOwner, onOpen }: { plan: Effective
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl bg-danger-soft p-4">
         <Lock className="size-5 text-danger" />
         <p className="flex-1">
-          <b>Table ordering is paused.</b> Guests can still see the menu but can't order, call or pay from the table. {isOwner ? "Renew to switch it back on. Nothing has been deleted." : "Ask the owner to renew."}
+          <b>Table ordering is paused.</b> Guests can still see the menu but can't order, call or pay from the table. {play ? "Nothing has been deleted." : isOwner ? "Renew to switch it back on. Nothing has been deleted." : "Ask the owner to renew."}
         </p>
         {action}
       </div>
@@ -334,7 +338,7 @@ function PlanBanner({ plan, venue, pricing, isOwner, onOpen }: { plan: Effective
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl bg-gold-soft p-4">
         <Crown className="size-5 text-gold-deep" />
         <p className="flex-1">
-          <b>Free trial{days != null ? `: ${days <= 0 ? "ends today" : `${days} day${days === 1 ? "" : "s"} left`}` : ""}.</b> Everything is unlocked. Plans start at {money(pricing?.starter ?? 15000, venue.currency)} a month, with no commission on orders.
+          <b>Free trial{days != null ? `: ${days <= 0 ? "ends today" : `${days} day${days === 1 ? "" : "s"} left`}` : ""}.</b> Everything is unlocked.{play ? "" : ` Plans start at ${money(pricing?.starter ?? 15000, venue.currency)} a month, with no commission on orders.`}
         </p>
         {action}
       </div>
@@ -345,7 +349,7 @@ function PlanBanner({ plan, venue, pricing, isOwner, onOpen }: { plan: Effective
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl bg-warn-soft p-4">
         <Crown className="size-5 text-gold-deep" />
         <p className="flex-1">
-          <b>{PLAN_NAMES[plan]} plan {days <= 0 ? "ended" : `ends in ${days} day${days === 1 ? "" : "s"}`}</b> ({dateText}). {days <= 0 ? `You have ${pricing?.grace_days ?? 3} extra days before ordering pauses.` : "Renew to keep table ordering running."}
+          <b>{PLAN_NAMES[plan]} plan {days <= 0 ? "ended" : `ends in ${days} day${days === 1 ? "" : "s"}`}</b> ({dateText}). {days <= 0 ? `You have ${pricing?.grace_days ?? 3} extra days before ordering pauses.` : play ? "" : "Renew to keep table ordering running."}
         </p>
         {action}
       </div>
@@ -357,7 +361,7 @@ function PlanBanner({ plan, venue, pricing, isOwner, onOpen }: { plan: Effective
         <Crown className="mr-1 inline size-4 text-gold-deep" />
         {PLAN_NAMES[plan]} plan{until ? ` · paid until ${dateText}` : ""}
       </span>
-      {isOwner && (
+      {isOwner && !play && (
         <button type="button" className="font-semibold text-ink underline" onClick={onOpen}>
           Plan and payments
         </button>

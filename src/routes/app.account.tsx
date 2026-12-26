@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { usePlayApp } from "@/lib/playstore";
 import clsx from "clsx";
 import { Check, Copy, Download, Eye, EyeOff, LifeBuoy, LogOut, Moon, Smartphone, Sun, SunMoon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -340,6 +341,7 @@ function InstallCard() {
 
 function PlanTab() {
   const { plan, isAdmin, prices, pricesLive, refreshPlan } = useApp();
+  const play = usePlayApp();
   const [period, setPeriod] = useState<"monthly" | "yearly">("monthly");
   const [paying, setPaying] = useState<"pro" | "business" | null>(null);
   const [reference, setReference] = useState("");
@@ -352,6 +354,30 @@ function PlanTab() {
     { id: "pro", name: "Pro", price: naira(price("pro")), features: PRO_FEATURES },
     { id: "business", name: "Business", price: naira(price("business")), features: BUSINESS_FEATURES },
   ];
+
+  // Google Play app: show the plans and which one is active, with no prices or payment steps.
+  if (play) {
+    return (
+      <div className="grid gap-4 lg:grid-cols-3">
+        {plans.map((p) => {
+          const current = isAdmin ? p.id === "business" : plan === p.id;
+          return (
+            <div key={p.id} className="flex flex-col rounded-[24px] bg-card p-6 shadow-card">
+              <p className="font-semibold text-gold-deep">{p.name}</p>
+              <ul className="mt-4 flex-1 space-y-2 text-sm">
+                {p.features.map((f) => (
+                  <li key={f} className="flex gap-2">
+                    <Check className="mt-0.5 size-4 shrink-0 text-gold-deep" /> {f}
+                  </li>
+                ))}
+              </ul>
+              {current ? <p className="mt-6 text-center text-sm font-semibold text-ok">Your current plan</p> : null}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

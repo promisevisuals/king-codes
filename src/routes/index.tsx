@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { isPlayApp } from "@/lib/playstore";
 import clsx from "clsx";
 import { Check, Minus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -27,7 +28,7 @@ function Landing() {
     const id = new URLSearchParams(window.location.search).get("protected");
     if (id && /^[0-9a-f-]{36}$/i.test(id)) window.location.replace(`/s/${id}`);
     // The home-screen app (including copies installed before the redesign) opens straight into the app.
-    else if (isStandalone()) window.location.replace("/app");
+    else if (isStandalone() || isPlayApp()) window.location.replace("/app");
   }, []);
 
   const svg = useMemo(() => {

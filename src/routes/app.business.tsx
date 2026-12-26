@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { usePlayApp } from "@/lib/playstore";
 import clsx from "clsx";
 import { TriangleAlert, Building2, Clock, Download, FileDown, Minus, MonitorSmartphone, Package, Plus, Printer, RefreshCw, Search, UserPlus, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -192,15 +193,22 @@ function BusinessPage() {
 }
 
 function Upsell({ title, text, onUpgrade, price }: { title: string; text: string; onUpgrade: () => void; price: string }) {
+  const play = usePlayApp();
   return (
     <div className="grid gap-6 rounded-[24px] bg-onyx p-6 text-[#FAF8F3] sm:p-8 lg:grid-cols-[1.3fr_1fr] lg:items-center">
       <div>
         <h2 className="font-display text-3xl text-[#F1CF72]">{title}</h2>
         <p className="mt-3 max-w-prose text-[#CFC8B8]">{text}</p>
-        <p className="mt-4 font-semibold">{price}</p>
-        <Button variant="gold" className="mt-5" onClick={onUpgrade}>
-          See plans
-        </Button>
+        {play ? (
+          <p className="mt-4 font-semibold">Included with King Codes Pro and Business. Accounts with the plan see it here after signing in.</p>
+        ) : (
+          <>
+            <p className="mt-4 font-semibold">{price}</p>
+            <Button variant="gold" className="mt-5" onClick={onUpgrade}>
+              See plans
+            </Button>
+          </>
+        )}
       </div>
       <ul className="space-y-3 text-sm text-[#CFC8B8]">
         <li className="flex gap-3"><Clock className="size-5 shrink-0 text-[#F1CF72]" /> Late arrivals flagged against your opening time</li>

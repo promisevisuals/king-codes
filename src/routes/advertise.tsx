@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { usePlayApp } from "@/lib/playstore";
 import { BarChart3, Check, Copy, Megaphone, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -19,6 +20,26 @@ export const Route = createFileRoute("/advertise")({
 });
 
 function AdvertisePage() {
+  const play = usePlayApp();
+  if (play) return <PlayNotAvailable />;
+  return <AdvertiseForm />;
+}
+
+/** Google Play app: booking adverts is done on the website, so the app doesn't show this page. */
+function PlayNotAvailable() {
+  return (
+    <main className="grid min-h-dvh place-items-center bg-paper px-6 text-center">
+      <div>
+        <p className="font-display text-2xl text-ink">This page isn't part of the app.</p>
+        <Link to="/app" className="mt-4 inline-block font-semibold text-gold-deep underline">
+          Back to King Codes
+        </Link>
+      </div>
+    </main>
+  );
+}
+
+function AdvertiseForm() {
   const { session, prices, pricesLive } = useApp();
   const [weekly, setWeekly] = useState(5000);
   const [weeks, setWeeks] = useState(1);

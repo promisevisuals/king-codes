@@ -1,4 +1,5 @@
 import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { usePlayApp } from "@/lib/playstore";
 import clsx from "clsx";
 import { Building2, CircleUserRound, FolderKanban, QrCode, ScanLine, ShieldCheck, UtensilsCrossed, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
@@ -30,6 +31,7 @@ function useActive() {
 
 function AppLayout() {
   const { session, plan, isAdmin, upgrade } = useApp();
+  const play = usePlayApp();
   const isActive = useActive();
   const path = useRouterState({ select: (s) => s.location.pathname });
 
@@ -98,7 +100,7 @@ function AppLayout() {
         <div className="rounded-2xl bg-onyx-2 p-4">
           <p className="text-sm font-semibold text-[#FAF8F3]">{session ? planLabel : "Not signed in"}</p>
           <p className="mt-0.5 truncate text-xs text-[#A69FB2]">{session?.user.email || "Codes are free to make and download."}</p>
-          {plan === "free" && !isAdmin ? (
+          {plan === "free" && !isAdmin && !play ? (
             <button
               type="button"
               onClick={() => upgrade("Logo QR codes, dynamic links and scan analytics")}
@@ -123,9 +125,11 @@ function AppLayout() {
             Admin
           </Link>
         ) : plan === "free" ? (
-          <button type="button" onClick={() => upgrade("Logo QR codes, dynamic links and scan analytics")} className="rounded-full bg-gold px-3 py-1.5 text-sm font-bold text-on-gold">
-            Go Pro
-          </button>
+          play ? null : (
+            <button type="button" onClick={() => upgrade("Logo QR codes, dynamic links and scan analytics")} className="rounded-full bg-gold px-3 py-1.5 text-sm font-bold text-on-gold">
+              Go Pro
+            </button>
+          )
         ) : (
           <span className="rounded-full bg-gold-soft px-3 py-1.5 text-sm font-bold text-gold-deep">{plan === "business" ? "Business" : "Pro"}</span>
         )}
