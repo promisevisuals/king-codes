@@ -514,6 +514,10 @@ function Settings() {
           <li>Scan counts record device type and city, never the visitor's name or exact location.</li>
           <li>PINs are stored as salted hashes. We can't see them.</li>
         </ul>
+        <p className="mt-3 text-sm">
+          <a href="/privacy.html" className="font-semibold text-gold-deep underline">Privacy policy</a> ·{" "}
+          <a href="/delete-account.html" className="font-semibold text-gold-deep underline">Delete your account</a>
+        </p>
       </Panel>
     </div>
   );
@@ -527,7 +531,7 @@ function Help() {
   const [busy, setBusy] = useState(false);
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-      <Panel title="Message support" description="Questions, plan activation or a problem with a code. We reply by email.">
+      <Panel title="Message support" description="Questions, ideas or a problem with a code. We reply by email.">
         <form
           className="space-y-4"
           onSubmit={async (e) => {
