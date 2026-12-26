@@ -123,8 +123,11 @@ export async function getVenue(orgId: string) {
   const rows = await rest<DineVenue[]>(`kc_dine_venues?org_id=eq.${q(orgId)}&select=*`);
   return rows[0] ?? null;
 }
+/** Updates the venue's settings (managers can do this), or creates them the first time (owner only). */
 export async function saveVenue(v: Partial<DineVenue> & { org_id: string; display_name: string }) {
-  await rest(`kc_dine_venues?on_conflict=org_id`, json("POST", { ...v, updated_at: new Date().toISOString() }, "resolution=merge-duplicates"));
+  const body = { ...v, updated_at: new Date().toISOString() };
+  const rows = await rest<{ org_id: string }[]>(`kc_dine_venues?org_id=eq.${q(v.org_id)}&select=org_id`, json("PATCH", body, "return=representation"));
+  if (!rows?.length) await rest(`kc_dine_venues`, json("POST", body));
 }
 
 export const listTables = (orgId: string) => rest<DineTable[]>(`kc_dine_tables?org_id=eq.${q(orgId)}&select=*&order=sort.asc,created_at.asc`);
@@ -258,6 +261,7 @@ export type GuestView = {
     tr?: Record<string, { welcome?: string; tagline?: string }> | null;
     langs?: string[];
     vid?: string;
+    rid?: string;
     rewards?: { earn_per: number; point_value: number; min_redeem: number } | null;
     offers?: GuestOffer[];
   };
@@ -521,3 +525,37 @@ export const addOwnerDevice = (orgId: string, push: PushSubscriptionJSON, label:
   rest(`kc_dine_owner_devices`, json("POST", { org_id: orgId, push, label }, "resolution=ignore-duplicates"));
 export const removeOwnerDevice = (id: string) => rest(`kc_dine_owner_devices?id=eq.${q(id)}`, { method: "DELETE" });
 export const sendTestSummary = (orgId: string) => rest<string>(`rpc/kc_dine_send_test_summary`, json("POST", { p_org: orgId }));
+
+/* ───────── Branches ───────── */
+
+export type MyVenue = { org_id: string; name: string; role: "owner" | "manager"; group_id: string | null; group_name: string | null; shared_rewards: boolean };
+export const myVenues = () => rest<MyVenue[]>(`rpc/kc_dine_my_venues`, json("POST", {}));
+export type BranchOverview = {
+  org_id: string;
+  name: string;
+  currency: string;
+  accepting: boolean;
+  role: "owner" | "manager";
+  open_tables: number;
+  orders_waiting: number;
+  calls_waiting: number;
+  low_stock: number;
+  today: { sales: number; bills: number; paid: number; unpaid: number; unpaid_bills: number; rating: number | null; by_method: Record<string, number>; top: { name: string; qty: number } | null };
+  week: { day: string; sales: number }[];
+};
+export const branchesOverview = () => rest<BranchOverview[]>(`rpc/kc_dine_branches_overview`, json("POST", {}));
+export type BranchManager = { id: string; org_id: string; email: string; name: string | null; created_at: string };
+export const listManagers = (orgId: string) => rest<BranchManager[]>(`kc_dine_managers?org_id=eq.${q(orgId)}&select=id,org_id,email,name,created_at&order=created_at.asc`);
+export const addManager = (orgId: string, email: string, name: string) =>
+  rest(`kc_dine_managers`, json("POST", { org_id: orgId, email: email.trim().toLowerCase(), name: name.trim() || null }));
+export const removeManager = (id: string) => rest(`kc_dine_managers?id=eq.${q(id)}`, { method: "DELETE" });
+export type Brand = { id: string; name: string; shared_rewards: boolean };
+export const listBrands = () => rest<Brand[]>(`kc_dine_groups?select=id,name,shared_rewards&order=created_at.asc`);
+export async function createBrand(name: string, shared: boolean) {
+  const rows = await rest<Brand[]>(`kc_dine_groups?select=id,name,shared_rewards`, json("POST", { name, shared_rewards: shared }, "return=representation"));
+  return rows[0]!;
+}
+export const updateBrand = (id: string, patch: Partial<Brand>) => rest(`kc_dine_groups?id=eq.${q(id)}`, json("PATCH", patch));
+export const setVenueBrand = (orgId: string, groupId: string | null) => rest(`kc_dine_venues?org_id=eq.${q(orgId)}`, json("PATCH", { group_id: groupId }));
+export const copyMenu = (fromOrg: string, toOrg: string, updatePrices: boolean) =>
+  rest<{ added: number; updated: number }>(`rpc/kc_dine_copy_menu`, json("POST", { p_from: fromOrg, p_to: toOrg, p_update_prices: updatePrices }));

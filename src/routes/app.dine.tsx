@@ -6,7 +6,7 @@
  */
 import { createFileRoute, Link } from "@tanstack/react-router";
 import clsx from "clsx";
-import { AlarmClock, Cake, Camera, Gift, Search, Sparkles, ClipboardList, Languages, History, PackagePlus, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
+import { AlarmClock, Building2, Cake, Store, Camera, Gift, Search, Sparkles, ClipboardList, Languages, History, PackagePlus, Smartphone, Users, BellRing, Check, ChefHat, Copy, CreditCard, Eye, Monitor, Printer, RefreshCw, Wine, Receipt, Settings2, Star, Trash2, UtensilsCrossed, Volume2, VolumeX, X } from "lucide-react";
 import { toDataURL } from "qrcode";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -58,6 +58,20 @@ import {
   waiterUrl,
   tableUrl,
   updateTable,
+  addManager,
+  type BranchManager,
+  type BranchOverview,
+  type Brand,
+  branchesOverview,
+  copyMenu,
+  createBrand,
+  listBrands,
+  listManagers,
+  myVenues,
+  type MyVenue,
+  removeManager,
+  setVenueBrand,
+  updateBrand,
   addOwnerDevice,
   dayWindow,
   listOwnerDevices,
@@ -82,7 +96,8 @@ import { type BoardTheme, type DevicePrefs, loadPrefs, playSound, savePrefs, SOU
 
 export const Route = createFileRoute("/app/dine")({ component: DinePage });
 
-type Tab = "live" | "menu" | "stock" | "rewards" | "tables" | "settings" | "report";
+const ALL = "__all";
+type Tab = "live" | "menu" | "stock" | "rewards" | "tables" | "settings" | "report" | "branches";
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Please try again.");
 
 function DinePage() {
@@ -92,21 +107,36 @@ function DinePage() {
   const [venue, setVenue] = useState<DineVenue | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>(() => {
     const t = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null;
-    return (["live", "menu", "stock", "rewards", "tables", "settings", "report"] as const).includes(t as Tab) ? (t as Tab) : "live";
+    return (["live", "menu", "stock", "rewards", "tables", "settings", "report", "branches"] as const).includes(t as Tab) ? (t as Tab) : "live";
   });
-  const allowed = isBusiness || isAdmin;
+  // Branches this person runs: their own (owner) and any where the owner added them as manager.
+  const [managed, setManaged] = useState<MyVenue[] | null>(null);
+  useEffect(() => {
+    if (session) myVenues().then(setManaged).catch(() => setManaged([]));
+  }, [session]);
+  const isManagerOnly = !!managed?.length && managed.every((m) => m.role === "manager");
+  const allowed = isBusiness || isAdmin || !!managed?.some((m) => m.role === "manager");
+  const role = managed?.find((m) => m.org_id === orgId)?.role ?? "owner";
 
   const loadOrgs = useCallback(async () => {
-    const list = await listOrganisations().catch(() => [] as KCOrganisation[]);
+    const own = isManagerOnly ? [] : await listOrganisations().catch(() => [] as KCOrganisation[]);
+    const extra = (managed ?? []).filter((m) => m.role === "manager" && !own.some((o) => o.id === m.org_id)).map((m) => ({ id: m.org_id, name: m.name }) as KCOrganisation);
+    const list = [...own, ...extra];
     setOrgs(list);
-    setOrgId((c) => (list.some((o) => o.id === c) ? c : list[0]?.id || ""));
-  }, []);
+    const want = typeof window !== "undefined" ? localStorage.getItem("kc-dine-branch") : null;
+    setOrgId((c) => (c && (c === ALL || list.some((o) => o.id === c)) ? c : want && (want === ALL ? list.length > 1 : list.some((o) => o.id === want)) ? want : list[0]?.id || ""));
+  }, [managed, isManagerOnly]);
   useEffect(() => {
-    if (session && allowed) void loadOrgs();
-  }, [session, allowed, loadOrgs]);
+    if (session && allowed && managed) void loadOrgs();
+  }, [session, allowed, managed, loadOrgs]);
   useEffect(() => {
-    if (!orgId) return setVenue(undefined);
+    if (!orgId || orgId === ALL) return setVenue(undefined);
     setVenue(undefined);
+    try {
+      localStorage.setItem("kc-dine-branch", orgId);
+    } catch {
+      /* private mode */
+    }
     getVenue(orgId).then(setVenue).catch(() => setVenue(null));
   }, [orgId]);
 
@@ -134,14 +164,16 @@ function DinePage() {
   return (
     <div>
       <PageHeader
-        title={venue?.display_name || "Table ordering"}
+        title={orgId === ALL ? "All branches" : venue?.display_name || "Table ordering"}
         description="Guests scan the code on their table to order, call a waiter and pay. Everything arrives here."
         action={
           orgs && orgs.length > 1 ? (
-            <Select aria-label="Venue" value={orgId} onChange={(e) => setOrgId(e.target.value)} className="w-56">
+            <Select aria-label="Branch" value={orgId} onChange={(e) => setOrgId(e.target.value)} className="w-60">
+              <option value={ALL}>All branches</option>
               {orgs.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.name}
+                  {managed?.find((m) => m.org_id === o.id)?.role === "manager" ? " (manager)" : ""}
                 </option>
               ))}
             </Select>
@@ -156,6 +188,8 @@ function DinePage() {
             setTab("settings");
           }}
         />
+      ) : orgId === ALL ? (
+        <AllBranches onOpen={(id) => { setOrgId(id); setTab("live"); }} />
       ) : !orgId || venue === undefined ? (
         <p className="text-mute">Loading…</p>
       ) : venue === null ? (
@@ -175,12 +209,23 @@ function DinePage() {
               { value: "tables", label: "Tables, staff & screens" },
               { value: "report", label: "Reports" },
               { value: "settings", label: "Settings" },
+              ...(role === "owner" ? [{ value: "branches" as Tab, label: "Branches" }] : []),
             ]}
           />
           <div className="mt-5">
             {tab === "live" && <LiveBoard orgId={orgId} venue={venue} />}
             {tab === "menu" && <MenuEditor orgId={orgId} venue={venue} />}
             {tab === "stock" && <StockPage orgId={orgId} venue={venue} />}
+            {tab === "branches" && role === "owner" && (
+              <BranchesPage
+                orgId={orgId}
+                orgs={orgs ?? []}
+                onChanged={async () => {
+                  setManaged(await myVenues().catch(() => []));
+                }}
+                onOpen={(id) => setOrgId(id)}
+              />
+            )}
             {tab === "rewards" && <RewardsPage orgId={orgId} venue={venue} onSaved={setVenue} />}
             {tab === "tables" && (
               <div className="grid gap-5">
@@ -192,7 +237,7 @@ function DinePage() {
             {tab === "report" && <Report orgId={orgId} venue={venue} />}
             {tab === "settings" && (
               <Panel title="Venue settings">
-                <SettingsForm orgId={orgId} venue={venue} defaultName={venue.display_name} onSaved={setVenue} />
+                <SettingsForm orgId={orgId} venue={venue} defaultName={venue.display_name} onSaved={setVenue} ownerOnlyLocked={role !== "owner"} />
               </Panel>
             )}
           </div>
@@ -202,11 +247,11 @@ function DinePage() {
   );
 }
 
-function CreateVenue({ onCreated }: { onCreated: (id: string) => Promise<void> }) {
+function CreateVenue({ onCreated, title }: { onCreated: (id: string) => Promise<void>; title?: string }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   return (
-    <Panel title="Add your venue" description="The restaurant, lounge, bar or hotel this is for.">
+    <Panel title={title ?? "Add your venue"} description={title ? "Another location. It gets its own tables, staff, stock and bank details." : "The restaurant, lounge, bar or hotel this is for."}>
       <form
         className="flex flex-wrap items-end gap-3"
         onSubmit={async (e) => {
@@ -808,6 +853,276 @@ function DeviceDialog({ prefs, onChange, onClose }: { prefs: DevicePrefs; onChan
         </Button>
       </div>
     </Dialog>
+  );
+}
+
+/* ───────── Branches ───────── */
+
+/** Every branch on one screen: what's happening now and how today and the week are going. */
+function AllBranches({ onOpen }: { onOpen: (orgId: string) => void }) {
+  const [rows, setRows] = useState<BranchOverview[] | null>(null);
+  useEffect(() => {
+    const load = () => branchesOverview().then(setRows).catch(() => setRows([]));
+    void load();
+    const t = window.setInterval(load, 30000);
+    return () => window.clearInterval(t);
+  }, []);
+  if (!rows) return <p className="text-mute">Loading branches…</p>;
+  if (!rows.length) return <p className="text-mute">No branches with table ordering yet.</p>;
+  const cur = rows[0]!.currency;
+  const sum = (f: (b: BranchOverview) => number) => rows.reduce((n, b) => n + f(b), 0);
+  const weekMax = Math.max(1, ...rows.flatMap((b) => b.week.map((d) => d.sales)));
+  const weekTotal = (b: BranchOverview) => b.week.reduce((n, d) => n + d.sales, 0);
+  return (
+    <div className="grid gap-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Sales today, all branches" value={money(sum((b) => b.today.sales), cur)} />
+        <Stat label="Money in today" value={money(sum((b) => b.today.paid), cur)} />
+        <Stat label="Unpaid right now" value={money(sum((b) => b.today.unpaid), cur)} tone={sum((b) => b.today.unpaid) ? "danger" : undefined} />
+        <Stat label="Tables open now" value={sum((b) => b.open_tables)} sub={`${sum((b) => b.orders_waiting)} orders in progress`} />
+      </div>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {rows.map((b) => (
+          <button key={b.org_id} type="button" onClick={() => onOpen(b.org_id)} className="grid gap-3 rounded-2xl bg-card p-4 text-left shadow-card transition hover:ring-2 hover:ring-gold">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <b className="font-display text-lg">{b.name}</b>
+                <span className="block text-xs text-mute">
+                  {b.accepting ? "Taking orders" : "Ordering paused"}
+                  {b.role === "manager" ? " · you're a manager" : ""}
+                </span>
+              </div>
+              <Store className="size-5 text-gold-deep" />
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-sunk p-2">
+                <b className="block text-lg">{b.open_tables}</b>
+                <span className="text-xs text-mute">tables open</span>
+              </div>
+              <div className="rounded-xl bg-sunk p-2">
+                <b className="block text-lg">{b.orders_waiting}</b>
+                <span className="text-xs text-mute">orders</span>
+              </div>
+              <div className={clsx("rounded-xl p-2", b.calls_waiting ? "bg-warn-soft" : "bg-sunk")}>
+                <b className="block text-lg">{b.calls_waiting}</b>
+                <span className="text-xs text-mute">calls waiting</span>
+              </div>
+            </div>
+            <div className="flex items-baseline justify-between">
+              <span className="text-sm text-mute">Today</span>
+              <b className="font-display text-xl">{money(b.today.sales, b.currency)}</b>
+            </div>
+            <p className="-mt-2 text-xs text-mute">
+              {b.today.bills} bill{b.today.bills === 1 ? "" : "s"}
+              {b.today.unpaid ? ` · ${money(b.today.unpaid, b.currency)} unpaid` : ""}
+              {b.today.rating ? ` · ${b.today.rating}★` : ""}
+              {b.low_stock ? ` · ${b.low_stock} running low` : ""}
+            </p>
+            <div className="flex h-12 items-end gap-1" role="img" aria-label={`Sales over the last 7 days: ${money(weekTotal(b), b.currency)}`}>
+              {b.week.map((d, i) => (
+                <div key={d.day} className={clsx("flex-1 rounded-t", i === 6 ? "bg-gold" : "bg-gold/40")} style={{ height: `${(d.sales / weekMax) * 100}%`, minHeight: d.sales ? 3 : 1 }} title={`${d.day}: ${money(d.sales, b.currency)}`} />
+              ))}
+            </div>
+            <span className="text-xs text-mute">Last 7 days: {money(weekTotal(b), b.currency)}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Owner only: add branches, branch managers, brand and shared rewards, copy menus. */
+function BranchesPage({ orgId, orgs, onChanged, onOpen }: { orgId: string; orgs: KCOrganisation[]; onChanged: () => Promise<void>; onOpen: (id: string) => void }) {
+  const [brands, setBrands] = useState<Brand[]>([]);
+  const [mine, setMine] = useState<MyVenue[]>([]);
+  const [managedOnlyIds, setManagedOnlyIds] = useState<string[]>([]);
+  const [managers, setManagers] = useState<BranchManager[]>([]);
+  const [email, setEmail] = useState("");
+  const [mname, setMname] = useState("");
+  const [copyFrom, setCopyFrom] = useState("");
+  const [prices, setPrices] = useState(true);
+  const [brandName, setBrandName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => {
+    listBrands().then(setBrands).catch(() => setBrands([]));
+    myVenues()
+      .then((v) => {
+        setMine(v.filter((x) => x.role === "owner"));
+        setManagedOnlyIds(v.filter((x) => x.role === "manager").map((x) => x.org_id));
+      })
+      .catch(() => setMine([]));
+    listManagers(orgId).then(setManagers).catch(() => setManagers([]));
+  }, [orgId]);
+  useEffect(load, [load]);
+  const here = mine.find((m) => m.org_id === orgId);
+  const others = mine.filter((m) => m.org_id !== orgId);
+  const brand = brands.find((b) => b.id === here?.group_id);
+  const run = async (fn: () => Promise<unknown>, ok?: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      if (ok) toast.success(ok);
+      load();
+      await onChanged();
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="grid gap-5">
+      <Panel title="Managers for this branch" description="Add a manager by the email they use for King Codes. They sign in with their own account and see only this branch. They can run orders, the menu, stock, staff and reports, but can't change bank details, add managers or see your other branches.">
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) return toast.error("Enter the manager's email address.");
+            void run(() => addManager(orgId, email, mname), "Manager added. Ask them to sign in to King Codes with that email.").then(() => {
+              setEmail("");
+              setMname("");
+            });
+          }}
+        >
+          <Field label="Name" optional className="w-44">
+            <Input value={mname} onChange={(e) => setMname(e.target.value)} placeholder="e.g. Aminu" />
+          </Field>
+          <Field label="Their email" className="min-w-60 flex-1">
+            <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="manager@example.com" />
+          </Field>
+          <Button type="submit" variant="primary" busy={busy}>
+            Add manager
+          </Button>
+        </form>
+        {managers.length > 0 && (
+          <ul className="mt-4 divide-y divide-line rounded-xl border border-line">
+            {managers.map((m) => (
+              <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                <span>
+                  <b>{m.name || m.email}</b>
+                  {m.name && <span className="block text-sm text-mute">{m.email}</span>}
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => window.confirm(`Remove ${m.name || m.email}? They lose access to this branch straight away.`) && void run(() => removeManager(m.id), "Manager removed")}>
+                  <Trash2 className="size-4" /> Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-3 text-sm text-mute">They need to confirm their email when they sign up. Until then they can't open the branch.</p>
+      </Panel>
+
+      <Panel title="Brand" description="Link your branches as one brand. With shared rewards, a guest who earns points at one branch can use them at any other.">
+        {brand ? (
+          <div className="grid gap-3">
+            <p>
+              This branch is part of <b>{brand.name}</b>
+              {mine.filter((m) => m.group_id === brand.id).length > 1 ? ` with ${mine.filter((m) => m.group_id === brand.id && m.org_id !== orgId).map((m) => m.name).join(", ")}` : ""}.
+            </p>
+            <Toggle checked={brand.shared_rewards} onChange={(v) => void run(() => updateBrand(brand.id, { shared_rewards: v }), v ? "Rewards are now shared" : "Each branch now has its own rewards")} label="Share rewards between these branches" description="New members join the whole brand. Members who joined before keep their branch card." />
+            <div className="flex flex-wrap gap-2">
+              {others
+                .filter((o) => o.group_id !== brand.id)
+                .map((o) => (
+                  <Button key={o.org_id} size="sm" onClick={() => void run(() => setVenueBrand(o.org_id, brand.id), `${o.name} added to ${brand.name}`)}>
+                    Add {o.name}
+                  </Button>
+                ))}
+              <Button size="sm" variant="ghost" onClick={() => void run(() => setVenueBrand(orgId, null), "Branch removed from the brand")}>
+                Take this branch out of the brand
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-3">
+            {brands.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {brands.map((b) => (
+                  <Button key={b.id} size="sm" onClick={() => void run(() => setVenueBrand(orgId, b.id), `Added to ${b.name}`)}>
+                    Join {b.name}
+                  </Button>
+                ))}
+              </div>
+            )}
+            <form
+              className="flex flex-wrap items-end gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!brandName.trim()) return;
+                void run(async () => {
+                  const b = await createBrand(brandName.trim(), true);
+                  await setVenueBrand(orgId, b.id);
+                  setBrandName("");
+                }, "Brand created");
+              }}
+            >
+              <Field label="New brand name" className="min-w-60 flex-1">
+                <Input value={brandName} onChange={(e) => setBrandName(e.target.value)} placeholder="e.g. Cacid Lounges" />
+              </Field>
+              <Button type="submit" busy={busy}>
+                <Building2 className="size-4" /> Create brand
+              </Button>
+            </form>
+          </div>
+        )}
+      </Panel>
+
+      {others.length > 0 && (
+        <Panel title="Copy a menu" description="Bring items from another branch into this one. Items with the same name aren't copied twice.">
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="Copy from" className="w-60">
+              <Select value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}>
+                <option value="">Choose a branch</option>
+                {others.map((o) => (
+                  <option key={o.org_id} value={o.org_id}>
+                    {o.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Toggle checked={prices} onChange={setPrices} label="Also update prices of items both branches have" />
+            <Button
+              variant="primary"
+              busy={busy}
+              disabled={!copyFrom}
+              onClick={() =>
+                void run(async () => {
+                  const res = await copyMenu(copyFrom, orgId, prices);
+                  toast.success(`${res.added} item${res.added === 1 ? "" : "s"} added${prices ? `, ${res.updated} price${res.updated === 1 ? "" : "s"} updated` : ""}`);
+                })
+              }
+            >
+              Copy menu
+            </Button>
+          </div>
+        </Panel>
+      )}
+
+      <Panel title="Your branches" description="Each branch has its own tables, QR codes, staff, stock and bank details.">
+        <ul className="grid gap-2 sm:grid-cols-2">
+          {orgs
+            .filter((o) => !managedOnlyIds.includes(o.id))
+            .map((o) => (
+              <li key={o.id} className="flex items-center justify-between gap-2 rounded-xl border border-line p-3">
+                <span>
+                  <b>{o.name}</b>
+                  <span className="block text-xs text-mute">{mine.find((m) => m.org_id === o.id)?.group_name ?? (mine.some((m) => m.org_id === o.id) ? "No brand" : "Not set up yet")}</span>
+                </span>
+                {o.id === orgId ? <span className="text-sm text-mute">Open now</span> : <Button size="sm" onClick={() => onOpen(o.id)}>Open</Button>}
+              </li>
+            ))}
+        </ul>
+        <div className="mt-4">
+          <CreateVenue
+            title="Add a branch"
+            onCreated={async (id) => {
+              await onChanged();
+              onOpen(id);
+            }}
+          />
+        </div>
+      </Panel>
+    </div>
   );
 }
 
@@ -2211,7 +2526,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 
 /* ───────── Settings ───────── */
 
-function SettingsForm({ orgId, venue, defaultName, onSaved }: { orgId: string; venue: DineVenue | null; defaultName: string; onSaved: (v: DineVenue) => void }) {
+function SettingsForm({ orgId, venue, defaultName, onSaved, ownerOnlyLocked }: { orgId: string; venue: DineVenue | null; defaultName: string; onSaved: (v: DineVenue) => void; ownerOnlyLocked?: boolean }) {
   const [f, setF] = useState({
     display_name: venue?.display_name || defaultName,
     tagline: venue?.tagline || "",
@@ -2353,15 +2668,17 @@ function SettingsForm({ orgId, venue, defaultName, onSaved }: { orgId: string; v
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
         <h3 className="font-display text-lg sm:col-span-3">Bank transfer details</h3>
-        <p className="-mt-3 text-sm text-mute sm:col-span-3">Shown to guests who choose to pay by transfer. Leave empty to hide the transfer option.</p>
+        <p className="-mt-3 text-sm text-mute sm:col-span-3">
+          {ownerOnlyLocked ? "Only the owner can change where guests pay. Ask the owner if these are wrong." : "Shown to guests who choose to pay by transfer. Leave empty to hide the transfer option."}
+        </p>
         <Field label="Bank">
-          <Input value={f.bank_name} onChange={(e) => set("bank_name", e.target.value)} />
+          <Input value={f.bank_name} disabled={ownerOnlyLocked} onChange={(e) => set("bank_name", e.target.value)} />
         </Field>
         <Field label="Account name">
-          <Input value={f.account_name} onChange={(e) => set("account_name", e.target.value)} />
+          <Input value={f.account_name} disabled={ownerOnlyLocked} onChange={(e) => set("account_name", e.target.value)} />
         </Field>
         <Field label="Account number">
-          <Input inputMode="numeric" value={f.account_number} onChange={(e) => set("account_number", e.target.value)} />
+          <Input inputMode="numeric" value={f.account_number} disabled={ownerOnlyLocked} onChange={(e) => set("account_number", e.target.value)} />
         </Field>
       </div>
       <div>

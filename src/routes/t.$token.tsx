@@ -131,7 +131,7 @@ function GuestPage() {
 
   // Rewards card kept on this phone (one per venue)
   const [member, setMember] = useState<MemberCard | null>(null);
-  const vid = data?.venue.vid;
+  const vid = data?.venue.rid ?? data?.venue.vid; // brand-wide card when branches share rewards
   const rewardsOn = !!data?.venue.rewards;
   const memberKey = `${data?.visit?.id ?? ""}:${data?.visit?.payment ?? ""}:${data?.visit?.total ?? 0}:${data?.visit?.points_used ?? 0}`;
   const loadMember = useCallback(async () => {
@@ -1144,7 +1144,7 @@ function JoinSheet({ data, token, onClose, onJoined }: { data: GuestView; token:
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   if (card) {
-    const link = cardUrl(venue.vid!, card);
+    const link = cardUrl((venue.rid ?? venue.vid)!, card);
     return (
       <Sheet title={t("You're in!")} onClose={onClose}>
         <div className="kd-joined">
@@ -1259,7 +1259,7 @@ function UsePoints({ data, token, member, reload, reloadMember, flash, onJoin }:
       onClick={async () => {
         setBusy(true);
         try {
-          const card = savedCard(venue.vid);
+          const card = savedCard(venue.rid ?? venue.vid);
           if (!card) return;
           const r = await memberRedeem(token, card, usable);
           flash(t("{amount} taken off your bill", { amount: money(r.amount, venue.currency) }));
