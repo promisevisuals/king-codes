@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.promisevisuals.kingcodes",
+      "sha256_cert_fingerprints": [
+        "D4:F1:B5:BB:8D:03:53:23:DD:72:F9:5A:3F:8F:4E:44:C1:D2:12:8D:2C:72:23:6C:DD:15:67:40:23:58:AD:02"
+      ]
+    }
+  }
+]
