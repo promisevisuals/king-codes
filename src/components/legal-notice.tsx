@@ -49,7 +49,7 @@ export function LegalHost() {
         <h3>Who owns this app</h3>
         <p>
           King Codes is made and owned by PromiseVisuals Digital Services, a business name registered in Nigeria with the Corporate Affairs Commission (CAC) under the Companies
-          and Allied Matters Act 2020, Business Name Registration No. 10025400. PromiseVisuals™ is our trademark (registration pending with the Nigerian Trademarks Registry).
+          and Allied Matters Act 2020, Business Name Registration No. 10025400. PromiseVisuals™ is our trademark. The Nigerian Trademarks Registry has accepted our application and published it in the Trade Marks Journal; the certificate of registration will follow.
           The King Codes name and crown logo are also our marks.
         </p>
 
